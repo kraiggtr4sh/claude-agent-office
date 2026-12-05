@@ -1,0 +1,9 @@
+{
+  "name": "claude-agent-office",
+  "version": "1.0.0",
+  "description": "Indie 2D Pixel Art Virtual Office for Claude Code Multi-Agents",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

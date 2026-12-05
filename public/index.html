@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Claude Agent Office — 2D Pixel HQ</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Retro Pixel HUD -->
+    <header class="hud-bar">
+      <div class="hud-left">
+        <div class="brand">
+          <span class="brand-dot" id="conn-dot"></span>
+          <span class="brand-title">AGENT OFFICE</span>
+          <span class="mode-badge" id="mode-badge">LIVE</span>
+        </div>
+        <div class="stat-chips">
+          <div class="chip" title="Agents currently in office">
+            <span class="chip-label">AGENTS</span>
+            <span class="chip-val" id="stat-agents">0</span>
+          </div>
+          <div class="chip" title="Agents actively working">
+            <span class="chip-label">BUSY</span>
+            <span class="chip-val accent-green" id="stat-busy">0</span>
+          </div>
+          <div class="chip" title="Total tool actions observed">
+            <span class="chip-label">TOOLS</span>
+            <span class="chip-val accent-amber" id="stat-tools">0</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-controls">
+        <button class="px-btn" id="btn-theme" title="Cycle Lighting: Night / Sunset / Day">
+          🌙 NIGHT
+        </button>
+        <button class="px-btn" id="btn-sound" title="Toggle 8-bit chiptune sound FX">
+          🔇 SFX
+        </button>
+        <button class="px-btn btn-accent" id="btn-demo" title="Toggle Demo Multi-Agent Team">
+          ▶ DEMO TEAM
+        </button>
+        <button class="px-btn" id="btn-spawn" title="Spawn an extra pixel subagent">
+          + AGENT
+        </button>
+        <button class="px-btn" id="btn-panel" title="Toggle Activity Feed sidebar">
+          ▤ FEED
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace: Pixel Canvas + Collapsible Feed/Inspector -->
+    <main class="workspace">
+      <section class="stage-wrap" id="stage-wrap">
+        <canvas id="office-canvas"></canvas>
+
+        <!-- Empty-state hint when no Claude CLI session is active yet -->
+        <div class="empty-banner" id="empty-banner" hidden>
+          <div class="empty-card">
+            <div class="empty-title">OFFICE IS QUIET...</div>
+            <p>Start vibe coding in <code>claude</code> CLI and your agents will walk in automatically!</p>
+            <button class="px-btn btn-accent" id="btn-empty-demo">▶ Launch Demo Team</button>
+          </div>
+        </div>
+
+        <!-- Bottom Legend Strip -->
+        <div class="zone-legend">
+          <span><i class="dot dot-code"></i>Code</span>
+          <span><i class="dot dot-read"></i>Read</span>
+          <span><i class="dot dot-term"></i>Bash</span>
+          <span><i class="dot dot-plan"></i>Plan/Team</span>
+          <span><i class="dot dot-perm"></i>Need OK</span>
+          <span><i class="dot dot-idle"></i>Coffee/Idle</span>
+        </div>
+      </section>
+
+      <aside class="side-panel" id="side-panel">
+        <!-- Agent Inspector (shown when clicking an agent) -->
+        <div class="panel-section inspector" id="inspector" hidden>
+          <div class="panel-header">
+            <span>AGENT INSPECTOR</span>
+            <button class="close-btn" id="btn-close-inspector">✕</button>
+          </div>
+          <div class="inspector-body" id="inspector-body"></div>
+        </div>
+
+        <!-- Roster -->
+        <div class="panel-section roster-section">
+          <div class="panel-header">
+            <span>IN OFFICE</span>
+            <span class="panel-count" id="roster-count">0</span>
+          </div>
+          <div class="roster-list" id="roster-list"></div>
+        </div>
+
+        <!-- Live Activity Feed -->
+        <div class="panel-section feed-section">
+          <div class="panel-header">
+            <span>ACTIVITY LOG</span>
+            <span class="panel-hint">LIVE</span>
+          </div>
+          <div class="feed-list" id="feed-list"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
