@@ -27,19 +27,18 @@ const btnSpawn = document.getElementById('btn-spawn');
 const btnPanel = document.getElementById('btn-panel');
 const btnCloseInspector = document.getElementById('btn-close-inspector');
 
-// Local animated entities (one per agent from server)
 const entities = new Map();
-const deskAssignments = new Map(); // agentId -> deskId
+const deskAssignments = new Map(); // agentId -> desk.id
 let latestSnapshot = { agents: [], activityLog: [], demoRunning: false, totalToolsExecuted: 0 };
 let selectedId = null;
 let hoveredId = null;
 
-// Adorable Office Cat state
+// Office Cat hangs out on the Cafe Lounge woven rug (x=24..28, y=17..18)
 const cat = {
-  x: 23.5 * TILE,
-  y: 17 * TILE,
-  tx: 23.5 * TILE,
-  ty: 17 * TILE,
+  x: 26 * TILE,
+  y: 17.5 * TILE,
+  tx: 26 * TILE,
+  ty: 17.5 * TILE,
   state: 'sleep',
   timer: 6,
 };
@@ -48,61 +47,115 @@ function tileCenter(tx, ty) {
   return { x: (tx + 0.5) * TILE, y: (ty + 0.72) * TILE };
 }
 
+function hashId(str) {
+  return Math.abs(String(str).split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7));
+}
+
+function deskById(id) {
+  return ZONES.desks.find((d) => d.id === id) || ZONES.desks[0];
+}
+
+// Match each agent's role to a desk inside their dedicated wing!
 function getOrAssignDesk(agentId, role) {
   if (deskAssignments.has(agentId)) return deskAssignments.get(agentId);
   const used = new Set(deskAssignments.values());
-  // Lead agent prefers Desk #0
-  if (role === 'lead' && !used.has(0)) {
-    deskAssignments.set(agentId, 0);
-    return 0;
-  }
-  for (const d of ZONES.desks) {
-    if (!used.has(d.id)) {
-      deskAssignments.set(agentId, d.id);
-      return d.id;
+
+  const roleOrder = {
+    lead:     ['lead-0', 'coder-0', 'coder-1'],
+    plan:     ['lead-0', 'explore-0', 'coder-0'],
+    explore:  ['explore-0', 'lead-0', 'coder-1'],
+    devops:   ['devops-0', 'coder-1', 'coder-0'],
+    coder:    ['coder-0', 'coder-1', 'lead-0'],
+    reviewer: ['qa-0', 'explore-0', 'coder-1'],
+    subagent: ['coder-1', 'coder-0', 'explore-0', 'qa-0', 'devops-0'],
+  };
+
+  const preferred = roleOrder[role] || roleOrder.subagent;
+  for (const deskId of preferred) {
+    if (!used.has(deskId)) {
+      deskAssignments.set(agentId, deskId);
+      return deskId;
     }
   }
-  // Overflow: share desk slot deterministically
-  const fallback = Math.abs(agentId.split('').reduce((a, c) => a + c.charCodeAt(0), 0)) % ZONES.desks.length;
+  // If all preferred desks are taken, pick first desk in their own wing
+  const fallback = preferred[0] || ZONES.desks[0].id;
   deskAssignments.set(agentId, fallback);
   return fallback;
 }
 
+// Route each agent to their dedicated role wing & context-aware station
 function chooseTargetForAgent(ent) {
-  const status = ent.status;
+  const { status, role } = ent;
+  const idx = hashId(ent.id);
+
   if (status === 'leaving') {
-    return { tx: ZONES.door.x, ty: ZONES.door.y, facing: 'down', seated: false, zone: 'door' };
+    return { tx: ZONES.door.x, ty: ZONES.door.y, facing: 'down', seated: false, zone: 'door', deskId: null };
   }
 
-  const idxHash = Math.abs(ent.id.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7));
-
-  if (status === 'planning' || status === 'meeting') {
-    const spot = ZONES.whiteboardSpots[idxHash % ZONES.whiteboardSpots.length];
-    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'whiteboard' };
-  }
-
-  if (status === 'terminal' && ent.role === 'devops') {
-    const spot = ZONES.serverSpots[idxHash % ZONES.serverSpots.length];
-    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'server' };
-  }
-
-  if (status === 'reading' && ent.role === 'explore') {
-    const spot = ZONES.librarySpots[idxHash % ZONES.librarySpots.length];
-    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'library' };
-  }
-
+  // Idle -> Cafe & Cozy Lounge!
   if (status === 'idle') {
-    const spotIdx = ent.loungeSpotIdx ?? (idxHash % ZONES.loungeSpots.length);
+    const spotIdx = ent.loungeSpotIdx ?? (idx % ZONES.loungeSpots.length);
     const spot = ZONES.loungeSpots[spotIdx % ZONES.loungeSpots.length];
-    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: spot.activity === 'sofa', zone: 'lounge' };
+    return {
+      tx: spot.x,
+      ty: spot.y,
+      facing: spot.facing,
+      seated: spot.activity === 'sofa',
+      zone: 'lounge',
+      deskId: null,
+    };
   }
 
-  // Default working states (coding, reading, terminal, browsing, thinking, permission, error, done):
-  // Go to assigned workstation desk!
-  const deskId = getOrAssignDesk(ent.id, ent.role);
-  const desk = ZONES.desks[deskId];
-  ent.assignedDesk = deskId;
-  return { tx: desk.chair.x, ty: desk.chair.y, facing: desk.facing, seated: true, zone: 'desk' };
+  // Team sync / planning meetings gather at the Architect Suite Whiteboard & Blueprint Table
+  if (status === 'meeting' || (status === 'planning' && (role === 'lead' || role === 'plan'))) {
+    const spot = ZONES.architectSpots[(idx + Math.floor(ent.actionCount || 0)) % ZONES.architectSpots.length];
+    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'architect', deskId: null };
+  }
+
+  // Solo main agent bonus: when working alone, visit each themed wing matching the live tool!
+  const isSoloLead = role === 'lead' && entities.size <= 1;
+  if (isSoloLead) {
+    if (status === 'terminal') {
+      const d = deskById('devops-0');
+      return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'devops', deskId: d.id };
+    }
+    if (status === 'reading' || status === 'browsing') {
+      const d = deskById('explore-0');
+      return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'research', deskId: d.id };
+    }
+    if (status === 'coding') {
+      const d = deskById('coder-0');
+      return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'coding', deskId: d.id };
+    }
+  }
+
+  // Role-specific interactive props inside each specialist's own wing!
+  if (role === 'explore' && status === 'reading' && (ent.actionCount % 2 === 1)) {
+    const spot = ZONES.researchSpots[(idx + ent.actionCount) % ZONES.researchSpots.length];
+    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'research', deskId: null };
+  }
+
+  if (role === 'devops' && status === 'terminal' && (ent.actionCount % 2 === 1)) {
+    const spot = ZONES.devopsSpots[(idx + ent.actionCount) % ZONES.devopsSpots.length];
+    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'devops', deskId: null };
+  }
+
+  if (role === 'reviewer' && (status === 'reading' || status === 'error') && (ent.actionCount % 2 === 1)) {
+    const spot = ZONES.qaSpots[(idx + ent.actionCount) % ZONES.qaSpots.length];
+    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'qa', deskId: null };
+  }
+
+  // Otherwise sit at their role's dedicated workstation desk!
+  const deskId = getOrAssignDesk(ent.id, role);
+  const desk = deskById(deskId);
+  return {
+    tx: desk.chair.x,
+    ty: desk.chair.y,
+    facing: desk.facing,
+    seated: true,
+    zone: desk.room,
+    deskId: desk.id,
+  };
 }
 
 function setEntityTarget(ent, target) {
@@ -111,6 +164,7 @@ function setEntityTarget(ent, target) {
   ent.targetFacing = target.facing;
   ent.targetSeated = target.seated;
   ent.zone = target.zone;
+  ent.assignedDesk = target.deskId ?? null;
 
   if (curTx === target.tx && curTy === target.ty) {
     ent.path = [];
@@ -137,11 +191,10 @@ function syncSnapshot(snapshot) {
     let ent = entities.get(a.id);
 
     if (!ent) {
-      // Spawn at the entrance door and walk in!
       const doorPos = tileCenter(ZONES.door.x, ZONES.door.y);
       ent = {
         ...a,
-        x: doorPos.x + (Math.random() * 10 - 5),
+        x: doorPos.x + (Math.random() * 8 - 4),
         y: doorPos.y,
         path: [],
         walking: false,
@@ -151,7 +204,8 @@ function syncSnapshot(snapshot) {
         seated: false,
         targetSeated: false,
         assignedDesk: null,
-        zone: 'door',
+        zone: 'foyer',
+        actionCount: 0,
         loungeSpotIdx: Math.floor(Math.random() * ZONES.loungeSpots.length),
         wanderTimer: 6 + Math.random() * 8,
       };
@@ -165,28 +219,30 @@ function syncSnapshot(snapshot) {
       const prevDetail = ent.detail;
       Object.assign(ent, a);
 
-      if (prevStatus !== a.status) {
-        if (a.status === 'done') {
-          sfx.chimeDone();
-          renderer.spawnParticle(ent.x - 6, ent.y - 26, 'DONE!', '#64e38c');
-        } else if (a.status === 'permission') {
-          sfx.chimePermission();
-          renderer.spawnParticle(ent.x - 6, ent.y - 26, '? OK', '#ffbe55');
-        } else if (a.status === 'error') {
-          sfx.chimeError();
-          renderer.spawnParticle(ent.x - 6, ent.y - 26, 'ERR!', '#ff595e');
-        } else if (a.status === 'coding' || a.status === 'terminal') {
+      if (prevStatus !== a.status || prevDetail !== a.detail) {
+        ent.actionCount = (ent.actionCount || 0) + 1;
+        if (prevStatus !== a.status) {
+          if (a.status === 'done') {
+            sfx.chimeDone();
+            renderer.spawnParticle(ent.x - 6, ent.y - 26, 'DONE!', '#64e38c');
+          } else if (a.status === 'permission') {
+            sfx.chimePermission();
+            renderer.spawnParticle(ent.x - 6, ent.y - 26, '? OK', '#ffbe55');
+          } else if (a.status === 'error') {
+            sfx.chimeError();
+            renderer.spawnParticle(ent.x - 6, ent.y - 26, 'ERR!', '#ff595e');
+          } else if (a.status === 'coding' || a.status === 'terminal') {
+            sfx.softClick();
+          }
+        } else if (['coding', 'terminal', 'reading'].includes(a.status)) {
           sfx.softClick();
         }
         const target = chooseTargetForAgent(ent);
         setEntityTarget(ent, target);
-      } else if (prevDetail !== a.detail && ['coding', 'terminal', 'reading'].includes(a.status)) {
-        sfx.softClick();
       }
     }
   }
 
-  // Clean up departed agents
   for (const id of [...entities.keys()]) {
     if (!incomingIds.has(id)) {
       entities.delete(id);
@@ -210,7 +266,6 @@ function updateUI() {
   statTools.textContent = String(latestSnapshot.totalToolsExecuted || 0);
   rosterCount.textContent = String(list.length);
 
-  // Mode badge & demo button state
   if (latestSnapshot.demoRunning) {
     modeBadge.textContent = 'DEMO';
     modeBadge.classList.add('demo');
@@ -225,7 +280,6 @@ function updateUI() {
 
   emptyBanner.hidden = list.length > 0;
 
-  // Roster
   rosterList.innerHTML = '';
   if (list.length === 0) {
     rosterList.innerHTML = '<div style="padding:8px;color:#8e86ad;font-size:15px;">Waiting for Claude CLI agents...</div>';
@@ -245,7 +299,6 @@ function updateUI() {
     }
   }
 
-  // Activity Log
   feedList.innerHTML = '';
   const logs = latestSnapshot.activityLog || [];
   if (logs.length === 0) {
@@ -281,6 +334,7 @@ function renderInspector() {
     inspector.hidden = true;
     return;
   }
+  const ent = entities.get(selectedId);
   const uptimeSec = Math.max(1, Math.floor((Date.now() - agent.startedAt) / 1000));
   const uptimeStr = uptimeSec >= 60 ? `${Math.floor(uptimeSec / 60)}m ${uptimeSec % 60}s` : `${uptimeSec}s`;
 
@@ -291,6 +345,7 @@ function renderInspector() {
 
   inspectorBody.innerHTML = `
     <div class="insp-row"><span class="insp-key">Name</span><span>${escapeHtml(agent.name)} (${escapeHtml(agent.role)})</span></div>
+    <div class="insp-row"><span class="insp-key">Room</span><span style="text-transform:uppercase">${escapeHtml(ent?.zone || 'office')}</span></div>
     <div class="insp-row"><span class="insp-key">Project</span><span>${escapeHtml(agent.project)}</span></div>
     <div class="insp-row"><span class="insp-key">Status</span><span class="status-pill st-${escapeHtml(agent.status)}">${escapeHtml(agent.status)}</span></div>
     <div class="insp-row"><span class="insp-key">Action</span><span>${escapeHtml(agent.detail || '—')}</span></div>
@@ -307,15 +362,14 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
-// --- Simulation Tick (60fps smooth walking, idle coffee wandering, office cat) ---
+// --- 60fps Simulation Loop ---
 let lastTime = performance.now();
 function tick(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
   const t = now / 1000;
 
-  // Move agents along their A* path
-  const walkSpeed = 52; // px/sec in logical pixel space
+  const walkSpeed = 58;
   for (const ent of entities.values()) {
     if (ent.path && ent.path.length > 0) {
       const next = tileCenter(ent.path[0].x, ent.path[0].y);
@@ -323,11 +377,8 @@ function tick(now) {
       const dy = next.y - ent.y;
       const dist = Math.hypot(dx, dy);
 
-      if (Math.abs(dx) > Math.abs(dy)) {
-        ent.facing = dx > 0 ? 'right' : 'left';
-      } else {
-        ent.facing = dy > 0 ? 'down' : 'up';
-      }
+      if (Math.abs(dx) > Math.abs(dy)) ent.facing = dx > 0 ? 'right' : 'left';
+      else ent.facing = dy > 0 ? 'down' : 'up';
 
       if (dist <= walkSpeed * dt + 0.5) {
         ent.x = next.x;
@@ -345,10 +396,9 @@ function tick(now) {
         ent.walking = true;
       }
     } else if (ent.status === 'idle') {
-      // Gently wander between coffee bar, sofa, and arcade while idle!
       ent.wanderTimer -= dt;
       if (ent.wanderTimer <= 0) {
-        ent.wanderTimer = 9 + Math.random() * 11;
+        ent.wanderTimer = 9 + Math.random() * 10;
         ent.loungeSpotIdx = Math.floor(Math.random() * ZONES.loungeSpots.length);
         const target = chooseTargetForAgent(ent);
         setEntityTarget(ent, target);
@@ -356,12 +406,12 @@ function tick(now) {
     }
   }
 
-  // Update Office Cat AI (naps on rug, occasionally strolls around lounge)
+  // Office Cat AI (stays inside Cafe Lounge rug area)
   cat.timer -= dt;
   if (cat.state === 'sleep' && cat.timer <= 0) {
     cat.state = 'walk';
-    cat.tx = (21.5 + Math.random() * 5.5) * TILE;
-    cat.ty = (15.5 + Math.random() * 2.5) * TILE;
+    cat.tx = (24 + Math.random() * 4) * TILE;
+    cat.ty = (16.5 + Math.random() * 1.8) * TILE;
     cat.timer = 6;
   } else if (cat.state === 'walk') {
     const dx = cat.tx - cat.x;
@@ -388,7 +438,7 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 
-// --- Canvas Interaction (Hover & Click to inspect an Agent) ---
+// --- Canvas Interaction ---
 function findAgentAt(wx, wy) {
   let closest = null;
   let minD = 16;
@@ -412,9 +462,8 @@ canvas.addEventListener('mousemove', (e) => {
 canvas.addEventListener('click', (e) => {
   const { x, y } = renderer.screenToWorld(e.clientX, e.clientY);
   const hit = findAgentAt(x, y);
-  if (hit) {
-    selectAgent(hit.id);
-  } else {
+  if (hit) selectAgent(hit.id);
+  else {
     selectedId = null;
     inspector.hidden = true;
     updateUI();
@@ -444,7 +493,6 @@ btnSound.addEventListener('click', () => {
 async function toggleDemo() {
   await fetch('/api/demo/toggle', { method: 'POST' });
 }
-
 btnDemo.addEventListener('click', toggleDemo);
 btnEmptyDemo.addEventListener('click', toggleDemo);
 
@@ -466,21 +514,14 @@ btnCloseInspector.addEventListener('click', () => {
 
 window.addEventListener('resize', () => renderer.resize());
 
-// --- Real-Time SSE Connection ---
+// --- Real-Time SSE ---
 function connectSSE() {
   const es = new EventSource('/api/events');
-  es.addEventListener('open', () => {
-    connDot.classList.remove('offline');
-  });
+  es.addEventListener('open', () => connDot.classList.remove('offline'));
   es.addEventListener('state', (ev) => {
-    try {
-      const data = JSON.parse(ev.data);
-      syncSnapshot(data);
-    } catch {}
+    try { syncSnapshot(JSON.parse(ev.data)); } catch {}
   });
-  es.addEventListener('error', () => {
-    connDot.classList.add('offline');
-  });
+  es.addEventListener('error', () => connDot.classList.add('offline'));
 }
 
 connectSSE();

@@ -445,34 +445,65 @@ function handleTranscriptEvent(ev) {
   broadcast('state', getSnapshot());
 }
 
-// --- Demo Mode Director ---
+// --- Demo Mode Director (role-authentic tasks per office wing!) ---
 const DEMO_CAST = [
-  { id: 'demo-opus', name: 'Opus Lead', role: 'lead', avatarIndex: 0, project: 'agent-office' },
-  { id: 'demo-neon', name: 'Neon Coder', role: 'coder', avatarIndex: 1, project: 'agent-office' },
-  { id: 'demo-scout', name: 'Scout', role: 'explore', avatarIndex: 2, project: 'agent-office' },
-  { id: 'demo-ops', name: 'Bash Ops', role: 'devops', avatarIndex: 3, project: 'agent-office' },
-  { id: 'demo-qa', name: 'Pixel QA', role: 'reviewer', avatarIndex: 4, project: 'agent-office' },
+  { id: 'demo-opus',  name: 'Opus Lead',  role: 'lead',     avatarIndex: 0, project: 'agent-office' },
+  { id: 'demo-neon',  name: 'Neon Coder', role: 'coder',    avatarIndex: 1, project: 'agent-office' },
+  { id: 'demo-scout', name: 'Scout',      role: 'explore',  avatarIndex: 2, project: 'agent-office' },
+  { id: 'demo-ops',   name: 'Bash Ops',   role: 'devops',   avatarIndex: 3, project: 'agent-office' },
+  { id: 'demo-qa',    name: 'Pixel QA',   role: 'reviewer', avatarIndex: 4, project: 'agent-office' },
 ];
 
-const DEMO_ACTIONS = [
-  { status: 'coding', tool: 'Edit', detail: 'Edit renderer.js' },
-  { status: 'coding', tool: 'Write', detail: 'Write sprites.js' },
-  { status: 'reading', tool: 'Grep', detail: 'Grep "pathfind"' },
-  { status: 'reading', tool: 'Read', detail: 'Read server.mjs' },
-  { status: 'terminal', tool: 'Bash', detail: '$ npm test' },
-  { status: 'terminal', tool: 'Bash', detail: '$ git status' },
-  { status: 'planning', tool: 'Plan', detail: 'Drafting pixel map' },
-  { status: 'meeting', tool: 'Agent', detail: 'Syncing subagents' },
-  { status: 'browsing', tool: 'WebSearch', detail: 'Search "pixel art"' },
-  { status: 'done', tool: '', detail: 'Build green ✓' },
-  { status: 'idle', tool: '', detail: 'Coffee break' },
-];
+const DEMO_ACTIONS_BY_ROLE = {
+  lead: [
+    { status: 'planning', tool: 'Plan',  detail: 'Drafting architecture' },
+    { status: 'meeting',  tool: 'Agent', detail: 'Syncing subagents' },
+    { status: 'thinking', tool: 'Plan',  detail: 'Reviewing roadmap' },
+    { status: 'coding',   tool: 'Edit',  detail: 'Design system spec' },
+    { status: 'idle',     tool: '',      detail: 'Espresso break' },
+  ],
+  coder: [
+    { status: 'coding',   tool: 'Edit',  detail: 'Edit renderer.js' },
+    { status: 'coding',   tool: 'Write', detail: 'Write sprites.js' },
+    { status: 'coding',   tool: 'Edit',  detail: 'Fix A* pathfinding' },
+    { status: 'meeting',  tool: 'Agent', detail: 'Whiteboard sync' },
+    { status: 'done',     tool: '',      detail: 'Feature shipped ✓' },
+    { status: 'idle',     tool: '',      detail: 'Arcade break' },
+  ],
+  explore: [
+    { status: 'reading',  tool: 'Grep',      detail: 'Grep "findPath"' },
+    { status: 'reading',  tool: 'Glob',      detail: 'Scan src/**/*.js' },
+    { status: 'reading',  tool: 'Read',      detail: 'Read server.mjs' },
+    { status: 'browsing', tool: 'WebSearch', detail: 'Search "pixel art"' },
+    { status: 'idle',     tool: '',          detail: 'Coffee break' },
+  ],
+  devops: [
+    { status: 'terminal', tool: 'Bash', detail: '$ npm test' },
+    { status: 'terminal', tool: 'Bash', detail: '$ git push origin' },
+    { status: 'terminal', tool: 'Bash', detail: '$ docker build .' },
+    { status: 'done',     tool: '',     detail: 'CI pipeline green ✓' },
+    { status: 'idle',     tool: '',     detail: 'Coffee break' },
+  ],
+  reviewer: [
+    { status: 'reading',  tool: 'Read', detail: 'Audit diff & hooks' },
+    { status: 'coding',   tool: 'Edit', detail: 'Verify test suite' },
+    { status: 'error',    tool: 'Test', detail: 'Found edge case!' },
+    { status: 'done',     tool: '',     detail: 'PR approved ✓' },
+    { status: 'idle',     tool: '',     detail: 'Lounge break' },
+  ],
+};
+
+function pickDemoAction(role) {
+  const pool = DEMO_ACTIONS_BY_ROLE[role] || DEMO_ACTIONS_BY_ROLE.coder;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 
 function startDemo() {
   if (demoRunning) return;
   demoRunning = true;
   for (const member of DEMO_CAST) {
-    const act = DEMO_ACTIONS[Math.floor(Math.random() * 7)];
+    const pool = DEMO_ACTIONS_BY_ROLE[member.role] || DEMO_ACTIONS_BY_ROLE.coder;
+    const act = pool[0]; // Start everyone working in their own wing!
     upsertAgent(member.id, {
       sessionId: 'demo-session',
       parentId: member.role === 'lead' ? null : 'demo-opus',
@@ -488,7 +519,7 @@ function startDemo() {
       recordAction: true,
     });
   }
-  pushLog({ agentId: 'demo-opus', agentName: 'Demo Team', status: 'meeting', text: '5 pixel agents clocked in!' });
+  pushLog({ agentId: 'demo-opus', agentName: 'Demo Team', status: 'meeting', text: '5 specialists clocked into their wings!' });
   broadcast('state', getSnapshot());
 
   demoInterval = setInterval(() => {
@@ -496,7 +527,7 @@ function startDemo() {
     const demoAgents = [...agents.values()].filter((a) => a.isDemo);
     if (demoAgents.length === 0) return;
     const picked = demoAgents[Math.floor(Math.random() * demoAgents.length)];
-    const act = DEMO_ACTIONS[Math.floor(Math.random() * DEMO_ACTIONS.length)];
+    const act = pickDemoAction(picked.role);
     picked.status = act.status;
     picked.tool = act.tool;
     picked.detail = act.detail;
@@ -524,10 +555,10 @@ function stopDemo(doBroadcast = true) {
 function spawnExtraDemoAgent() {
   if (!demoRunning) demoRunning = true;
   demoCounter++;
-  const roles = ['explore', 'coder', 'plan', 'reviewer', 'devops', 'subagent'];
+  const roles = ['coder', 'explore', 'reviewer', 'devops', 'plan', 'subagent'];
   const role = roles[demoCounter % roles.length];
   const id = `demo-sub-${demoCounter}`;
-  const act = DEMO_ACTIONS[demoCounter % 8];
+  const act = pickDemoAction(role);
   const { agent } = upsertAgent(id, {
     sessionId: 'demo-session',
     parentId: 'demo-opus',
@@ -540,7 +571,7 @@ function spawnExtraDemoAgent() {
     source: 'demo',
     recordAction: true,
   });
-  pushLog({ agentId: agent.id, agentName: agent.name, status: 'meeting', text: `walked in (${role})` });
+  pushLog({ agentId: agent.id, agentName: agent.name, status: 'meeting', text: `walked into ${role} wing` });
   broadcast('state', getSnapshot());
   return agent;
 }
