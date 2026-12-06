@@ -48,6 +48,22 @@ const STATUS_BADGE = {
   leaving: { bg: '#2c2936', border: '#8b83a8', text: '#d8d2eb', icon: 'BYE' },
 };
 
+const SOCIAL_BUBBLE_STYLE = {
+  review: { bg: '#3a2b17', border: '#ffbd59', text: '#fff0cc', icon: 'PAIR' },
+  chat:   { bg: '#382923', border: '#e8b074', text: '#fce9d5', icon: 'CHAT' },
+  huddle: { bg: '#301f4a', border: '#c89bff', text: '#efe0ff', icon: 'SYNC' },
+  sync:   { bg: '#1b3a3a', border: '#5ce1e6', text: '#d4fcff', icon: 'PING' },
+};
+
+const PACKET_COLORS = {
+  handoff: { fill: '#ffbe55', trim: '#fff2cc', glow: 'rgba(255, 190, 85, 0.38)' },
+  review:  { fill: '#5ce1e6', trim: '#dcfcff', glow: 'rgba(92, 225, 230, 0.36)' },
+  huddle:  { fill: '#c89bff', trim: '#f2e6ff', glow: 'rgba(200, 155, 255, 0.36)' },
+  done:    { fill: '#64e38c', trim: '#d7ffe4', glow: 'rgba(100, 227, 140, 0.38)' },
+  note:    { fill: '#ff9db2', trim: '#ffe0e8', glow: 'rgba(255, 157, 178, 0.38)' },
+  sync:    { fill: '#ffbe55', trim: '#fff2cc', glow: 'rgba(255, 190, 85, 0.36)' },
+};
+
 const STARS = Array.from({ length: 18 }, (_, i) => ({
   x: (i * 41 + 9) % 100,
   y: (i * 17 + 4) % 18,
@@ -102,6 +118,8 @@ export class OfficeRenderer {
     this.cssW = WORLD_W * 2;
     this.cssH = WORLD_H * 2;
     this.particles = [];
+    this.packets = [];
+    this.pixelSparks = [];
     this.resize();
   }
 
@@ -130,12 +148,59 @@ export class OfficeRenderer {
     };
   }
 
-  spawnParticle(x, y, text, color) {
-    this.particles.push({ x, y, vy: -12, life: 1.5, maxLife: 1.5, text, color });
+  spawnParticle(x, y, text, color, icon = null) {
+    this.particles.push({ x, y, vy: -12, life: 1.5, maxLife: 1.5, text, color, icon });
+  }
+
+  spawnPacket(fromEnt, toEnt, kind = 'handoff', label = '') {
+    if (!fromEnt || !toEnt) return;
+    const x0 = fromEnt.x;
+    const y0 = fromEnt.y - 12;
+    const x1 = toEnt.x;
+    const y1 = toEnt.y - 12;
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const dur = Math.max(0.55, Math.min(1.25, dist / 140 + 0.45));
+    const arcH = Math.max(16, Math.min(44, dist * 0.24 + 14));
+    this.packets.push({
+      x0, y0,
+      toEnt,
+      x1, y1,
+      kind,
+      label,
+      age: 0,
+      dur,
+      arcH,
+      trail: [],
+    });
+  }
+
+  spawnPixelSparks(x, y, color, count = 6) {
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+      const spd = 16 + Math.random() * 20;
+      this.pixelSparks.push({
+        x, y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 6,
+        life: 0.45 + Math.random() * 0.2,
+        maxLife: 0.65,
+        color,
+      });
+    }
   }
 
   render(state) {
-    const { entities, cat, selectedId, hoveredId, fishTankHovered = false, fishList = [], t, dt } = state;
+    const {
+      entities,
+      cat,
+      selectedId,
+      hoveredId,
+      fishTankHovered = false,
+      fishList = [],
+      socialLinks = [],
+      t,
+      dt,
+    } = state;
     const ctx = this.octx;
     ctx.imageSmoothingEnabled = false;
 
@@ -143,6 +208,10 @@ export class OfficeRenderer {
     this.drawFloors(ctx);
     // 2. Perimeter walls, top windows & wall-mounted role boards
     this.drawOuterWalls(ctx, t);
+    // 2b. Subtle animated floor connectors between interacting teammates
+    if (socialLinks.length > 0) {
+      this.drawInteractionLinks(ctx, socialLinks, t);
+    }
 
     // Track active desks & devops server load
     const deskStatus = new Map();
@@ -234,7 +303,13 @@ export class OfficeRenderer {
     if (cat) {
       drawList.push({
         sortY: cat.y,
-        draw: () => drawOfficeCat(ctx, cat.x, cat.y, cat.state, t, cat.tx < cat.x ? 'left' : 'right'),
+        draw: () => {
+          drawOfficeCat(ctx, cat.x, cat.y, cat.state, t, cat.tx < cat.x ? 'left' : 'right');
+          if (cat.purrUntil && cat.purrUntil > t) {
+            const bob = Math.round(Math.sin(t * 7) * 1.5);
+            this.drawPixelEmote(ctx, Math.round(cat.x), Math.round(cat.y - 16 + bob), 'heart', t);
+          }
+        },
       });
     }
 
@@ -243,15 +318,16 @@ export class OfficeRenderer {
         sortY: ent.y,
         draw: () => {
           const seated = ent.atDestination && !ent.walking && ent.seated;
+          const isWaving = ent.status === 'permission' || (ent.waveUntil && ent.waveUntil > t);
           drawCharacter(ctx, ent.x, ent.y, {
             styleIndex: ent.avatarIndex,
             facing: ent.facing,
             walking: ent.walking,
             seated,
-            typing: seated && ['coding', 'terminal', 'planning'].includes(ent.status),
-            reading: !ent.walking && ['reading', 'browsing'].includes(ent.status),
+            typing: seated && !ent.socialLock && ['coding', 'terminal', 'planning'].includes(ent.status),
+            reading: !ent.walking && !ent.socialLock && ['reading', 'browsing'].includes(ent.status),
             coffee: !ent.walking && (ent.status === 'idle' || ent.status === 'done'),
-            waving: ent.status === 'permission',
+            waving: isWaving,
             selected: ent.id === selectedId,
             hovered: ent.id === hoveredId,
             t,
@@ -263,6 +339,12 @@ export class OfficeRenderer {
     drawList.sort((a, b) => a.sortY - b.sortY);
     for (const item of drawList) item.draw();
 
+    // 3b. Floating midpoint emotes for active pair chats / reviews + flying message packets!
+    if (socialLinks.length > 0) {
+      this.drawInteractionMidEmotes(ctx, socialLinks, t);
+    }
+    const activePacketLabels = this.updateAndDrawPackets(ctx, dt, t);
+
     // 4. Role-colored ambient lighting pools
     this.drawLighting(ctx, deskStatus, t);
 
@@ -272,17 +354,25 @@ export class OfficeRenderer {
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     this.ctx.drawImage(this.offscreen, 0, 0, this.canvas.width, this.canvas.height);
 
-    // 6. Render razor-sharp HiDPI overlays (room plaques, nameplates, speech bubbles, particles)
+    // 6. Render razor-sharp HiDPI overlays (room plaques, nameplates, speech bubbles, packets, particles)
     this.ctx.save();
     this.ctx.scale(this.dpr, this.dpr);
     this.drawRoomPlaques(this.ctx);
     if (fishTankHovered) {
       this.drawFishTankTooltip(this.ctx, fishList.length);
     }
-    for (const ent of entities) {
-      this.drawAgentHUD(this.ctx, ent, ent.id === selectedId || ent.id === hoveredId, t);
+    const placedBubbles = [];
+    // Draw prioritized agents (selected / hovered / actively speaking socially) last so they sit on top
+    const orderedEntities = [...entities].sort((a, b) => {
+      const pa = (a.id === selectedId || a.id === hoveredId ? 2 : 0) + (a.socialBubble ? 1 : 0);
+      const pb = (b.id === selectedId || b.id === hoveredId ? 2 : 0) + (b.socialBubble ? 1 : 0);
+      return pa - pb;
+    });
+    for (const ent of orderedEntities) {
+      this.drawAgentHUD(this.ctx, ent, ent.id === selectedId || ent.id === hoveredId, t, placedBubbles);
     }
-    this.updateAndDrawParticles(this.ctx, dt);
+    this.drawPacketLabels(this.ctx, activePacketLabels);
+    this.updateAndDrawParticles(this.ctx, dt, t);
     this.ctx.restore();
   }
 
@@ -828,9 +918,12 @@ export class OfficeRenderer {
     ctx.fillText(label, ix + iconW + 4, Math.round(by + bh / 2) + 0.5);
   }
 
-  drawAgentHUD(ctx, ent, emphasize, t) {
+  drawAgentHUD(ctx, ent, emphasize, t, placedBubbles = []) {
     const s = this.scale;
-    const badge = STATUS_BADGE[ent.status] || STATUS_BADGE.idle;
+    const activeSocial = ent.socialBubble && ent.socialBubble.until > t ? ent.socialBubble : null;
+    const badge = activeSocial
+      ? (SOCIAL_BUBBLE_STYLE[activeSocial.style] || SOCIAL_BUBBLE_STYLE.chat)
+      : (STATUS_BADGE[ent.status] || STATUS_BADGE.idle);
     const cx = Math.round(ent.x * s);
     const footY = Math.round(ent.y * s);
     const headY = Math.round((ent.y - 29) * s);
@@ -854,21 +947,39 @@ export class OfficeRenderer {
     ctx.fillStyle = emphasize ? '#14121f' : '#f7f3eb';
     ctx.fillText(nameStr, nx + namePadX, Math.round(ny + nameH / 2) + 0.5);
 
-    const showBubble = emphasize || !ent.walking || ent.status === 'permission' || ent.status === 'done';
+    // During a social dialogue, suppress the silent partner's status bubble (unless selected/hovered)
+    // so the active speaker's conversation line stands out clearly!
+    if (ent.socialLock && !activeSocial && !emphasize) return;
+
+    const showBubble = emphasize || !!activeSocial || !ent.walking || ent.status === 'permission' || ent.status === 'done';
     if (!showBubble) return;
 
     const bubbleFontPx = Math.max(11, Math.round(5.8 * s));
     ctx.font = `700 ${bubbleFontPx}px Consolas, "Courier New", monospace`;
-    const shortDetail = (ent.detail || badge.icon).slice(0, 22);
-    const label = `${badge.icon} ${shortDetail}`;
+    const shortDetail = (activeSocial ? activeSocial.text : (ent.detail || badge.icon)).slice(0, 22);
+    const label = activeSocial ? `${badge.icon} ${shortDetail}` : `${badge.icon} ${shortDetail}`;
     const padX = 7;
-    const maxBw = Math.round(135 * s);
+    const maxBw = Math.round(140 * s);
     const textW = Math.ceil(ctx.measureText(label).width);
     const bw = Math.min(maxBw, Math.max(48, textW + padX * 2));
     const bh = bubbleFontPx + 8;
-    const floatY = ent.status === 'permission' ? Math.round(Math.sin(t * 10) * 3) : 0;
+    const floatY = ent.status === 'permission'
+      ? Math.round(Math.sin(t * 10) * 3)
+      : activeSocial
+        ? Math.round(Math.sin(t * 4.5) * 1.5)
+        : 0;
     const bx = Math.max(6, Math.min(this.cssW - bw - 6, Math.round(cx - bw / 2)));
-    const by = Math.max(6, headY - bh - 5 + floatY);
+    let by = Math.max(6, headY - bh - 5 + floatY);
+
+    // Lightweight bubble de-overlapping: nudge upward if colliding with a previously drawn bubble
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const collides = placedBubbles.some(
+        (r) => bx < r.x + r.w + 4 && bx + bw + 4 > r.x && by < r.y + r.h + 4 && by + bh + 4 > r.y
+      );
+      if (!collides) break;
+      by = Math.max(4, by - (bh + 6));
+    }
+    placedBubbles.push({ x: bx, y: by, w: bw, h: bh });
 
     ctx.fillStyle = 'rgba(8, 6, 16, 0.72)';
     ctx.fillRect(bx - 1, by + 1, bw + 4, bh + 3);
@@ -888,7 +999,220 @@ export class OfficeRenderer {
     ctx.fillText(label, bx + padX, Math.round(by + bh / 2) + 0.5, bw - padX * 2);
   }
 
-  updateAndDrawParticles(ctx, dt) {
+  // Crisp 16-bit pixel-art social emotes (zero Unicode emojis)
+  drawPixelEmote(ctx, cx, cy, kind, t, u = 1) {
+    const x = Math.round(cx - 4 * u);
+    const y = Math.round(cy - 3 * u);
+    const out = '#171324';
+
+    if (kind === 'heart') {
+      ctx.fillStyle = out;
+      ctx.fillRect(x + 1 * u, y, 2 * u, 1 * u);
+      ctx.fillRect(x + 5 * u, y, 2 * u, 1 * u);
+      ctx.fillRect(x, y + 1 * u, 8 * u, 3 * u);
+      ctx.fillRect(x + 1 * u, y + 4 * u, 6 * u, 1 * u);
+      ctx.fillRect(x + 2 * u, y + 5 * u, 4 * u, 1 * u);
+      ctx.fillRect(x + 3 * u, y + 6 * u, 2 * u, 1 * u);
+      ctx.fillStyle = '#ff6b8b';
+      ctx.fillRect(x + 1 * u, y + 1 * u, 2 * u, 2 * u);
+      ctx.fillRect(x + 5 * u, y + 1 * u, 2 * u, 2 * u);
+      ctx.fillRect(x + 2 * u, y + 2 * u, 4 * u, 2 * u);
+      ctx.fillRect(x + 3 * u, y + 4 * u, 2 * u, 1 * u);
+      ctx.fillStyle = '#ffd1dc';
+      ctx.fillRect(x + 1 * u, y + 1 * u, 1 * u, 1 * u);
+      return;
+    }
+
+    if (kind === 'spark') {
+      const pulse = Math.floor(t * 6) % 2 === 0;
+      const c1 = pulse ? '#ffe484' : '#ffbd59';
+      const c2 = '#ffffff';
+      ctx.fillStyle = out;
+      ctx.fillRect(x + 3 * u, y, 2 * u, 7 * u);
+      ctx.fillRect(x, y + 2 * u, 8 * u, 3 * u);
+      ctx.fillStyle = c1;
+      ctx.fillRect(x + 3 * u, y + 1 * u, 2 * u, 5 * u);
+      ctx.fillRect(x + 1 * u, y + 3 * u, 6 * u, 1 * u);
+      ctx.fillStyle = c2;
+      ctx.fillRect(x + 3 * u, y + 3 * u, 2 * u, 1 * u);
+      return;
+    }
+
+    if (kind === 'coffee') {
+      ctx.fillStyle = out;
+      ctx.fillRect(x + 1 * u, y + 2 * u, 6 * u, 5 * u);
+      ctx.fillRect(x + 6 * u, y + 3 * u, 2 * u, 3 * u);
+      ctx.fillStyle = '#f5e9d7';
+      ctx.fillRect(x + 2 * u, y + 3 * u, 4 * u, 3 * u);
+      ctx.fillStyle = '#6b3e26';
+      ctx.fillRect(x + 2 * u, y + 3 * u, 4 * u, 1 * u);
+      const steamX = Math.floor(t * 4) % 2 === 0 ? 2 : 3;
+      ctx.fillStyle = 'rgba(255, 244, 224, 0.85)';
+      ctx.fillRect(x + steamX * u, y, 1 * u, 2 * u);
+      ctx.fillRect(x + (steamX + 2) * u, y + 1 * u, 1 * u, 1 * u);
+      return;
+    }
+
+    if (kind === 'sync') {
+      ctx.fillStyle = out;
+      ctx.fillRect(x + 2 * u, y, 4 * u, 7 * u);
+      ctx.fillRect(x + 1 * u, y + 1 * u, 6 * u, 5 * u);
+      ctx.fillStyle = Math.floor(t * 5) % 2 === 0 ? '#ffbd59' : '#5ce1e6';
+      ctx.fillRect(x + 3 * u, y + 1 * u, 2 * u, 5 * u);
+      ctx.fillRect(x + 2 * u, y + 2 * u, 4 * u, 3 * u);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x + 3 * u, y + 3 * u, 2 * u, 1 * u);
+      return;
+    }
+
+    // Default: cozy pixel chat bubble with animated dots
+    ctx.fillStyle = out;
+    ctx.fillRect(x, y, 9 * u, 6 * u);
+    ctx.fillRect(x + 2 * u, y + 6 * u, 2 * u, 1 * u);
+    ctx.fillStyle = '#f7efe3';
+    ctx.fillRect(x + 1 * u, y + 1 * u, 7 * u, 4 * u);
+    const activeDot = Math.floor(t * 4) % 3;
+    for (let d = 0; d < 3; d++) {
+      ctx.fillStyle = d === activeDot ? '#d97b38' : '#7d6250';
+      ctx.fillRect(x + (2 + d * 2) * u, y + 2 * u, 1 * u, 1 * u);
+    }
+  }
+
+  // Subtle floor pixel connector between collaborating / chatting teammates
+  drawInteractionLinks(ctx, socialLinks, t) {
+    for (const link of socialLinks) {
+      const { a, b, type } = link;
+      const color = type === 'desk_visit'
+        ? 'rgba(255, 189, 89, 0.55)'
+        : type === 'huddle'
+          ? 'rgba(200, 155, 255, 0.55)'
+          : 'rgba(232, 176, 116, 0.5)';
+      const hi = type === 'desk_visit' ? '#ffe099' : type === 'huddle' ? '#e7d1ff' : '#fff0db';
+
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 4) continue;
+      const steps = Math.max(3, Math.floor(dist / 5));
+      const pulseStep = Math.floor(t * 7) % steps;
+
+      for (let i = 1; i < steps; i++) {
+        const frac = i / steps;
+        const px = Math.round(a.x + dx * frac);
+        const py = Math.round(a.y + dy * frac - 2);
+        const isPip = i === pulseStep;
+        ctx.fillStyle = isPip ? hi : color;
+        ctx.fillRect(px, py, isPip ? 2 : 1, isPip ? 2 : 1);
+      }
+    }
+  }
+
+  // Tiny floating pixel emote centered above interacting agents
+  drawInteractionMidEmotes(ctx, socialLinks, t) {
+    for (const link of socialLinks) {
+      const { a, b, emote } = link;
+      const mx = Math.round((a.x + b.x) / 2);
+      const my = Math.round(Math.min(a.y, b.y) - 22 + Math.sin(t * 5) * 1.5);
+      this.drawPixelEmote(ctx, mx, my, emote || 'chat', t, 1);
+    }
+  }
+
+  // Parabolic flying pixel envelopes / handoff packets between agents
+  updateAndDrawPackets(ctx, dt, t) {
+    const labels = [];
+
+    for (let i = this.packets.length - 1; i >= 0; i--) {
+      const p = this.packets[i];
+      p.age += dt;
+      if (p.toEnt) {
+        p.x1 = p.toEnt.x;
+        p.y1 = p.toEnt.y - 12;
+      }
+      const prog = Math.min(1, p.age / p.dur);
+      const ease = prog < 0.5 ? 2 * prog * prog : 1 - Math.pow(-2 * prog + 2, 2) / 2;
+      const cx = p.x0 + (p.x1 - p.x0) * ease;
+      const baseY = p.y0 + (p.y1 - p.y0) * ease;
+      const cy = baseY - Math.sin(prog * Math.PI) * p.arcH;
+
+      p.trail.push({ x: cx, y: cy });
+      if (p.trail.length > 8) p.trail.shift();
+
+      const palette = PACKET_COLORS[p.kind] || PACKET_COLORS.handoff;
+
+      // Pixel trail dots
+      for (let k = 0; k < p.trail.length - 1; k++) {
+        const tp = p.trail[k];
+        const alpha = ((k + 1) / p.trail.length) * 0.65;
+        ctx.fillStyle = palette.fill;
+        ctx.globalAlpha = alpha;
+        ctx.fillRect(Math.round(tp.x), Math.round(tp.y), 2, 2);
+      }
+      ctx.globalAlpha = 1;
+
+      // Crisp 7x5 pixel envelope / packet with dark outline
+      const ex = Math.round(cx - 3);
+      const ey = Math.round(cy - 2);
+      ctx.fillStyle = '#171324';
+      ctx.fillRect(ex - 1, ey - 1, 9, 7);
+      ctx.fillStyle = palette.fill;
+      ctx.fillRect(ex, ey, 7, 5);
+      ctx.fillStyle = palette.trim;
+      ctx.fillRect(ex + 1, ey, 5, 1);
+      ctx.fillRect(ex + 2, ey + 1, 3, 1);
+      ctx.fillRect(ex + 3, ey + 2, 1, 1);
+
+      if (p.label && prog > 0.12 && prog < 0.88) {
+        labels.push({ x: cx, y: cy - 8, label: p.label, color: palette.trim, border: palette.fill });
+      }
+
+      if (prog >= 1) {
+        this.spawnPixelSparks(p.x1, p.y1, palette.fill, 6);
+        this.packets.splice(i, 1);
+      }
+    }
+
+    // Update & draw pixel sparks from packet arrivals
+    for (let i = this.pixelSparks.length - 1; i >= 0; i--) {
+      const sp = this.pixelSparks[i];
+      sp.life -= dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.vy += 45 * dt;
+      if (sp.life <= 0) {
+        this.pixelSparks.splice(i, 1);
+        continue;
+      }
+      ctx.globalAlpha = Math.max(0, sp.life / sp.maxLife);
+      ctx.fillStyle = sp.color;
+      ctx.fillRect(Math.round(sp.x), Math.round(sp.y), 2, 2);
+      ctx.globalAlpha = 1;
+    }
+
+    return labels;
+  }
+
+  drawPacketLabels(ctx, labels) {
+    if (!labels || labels.length === 0) return;
+    const s = this.scale;
+    const fontPx = Math.max(9, Math.round(4.4 * s));
+    ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
+    ctx.textBaseline = 'middle';
+    for (const item of labels) {
+      const pad = 4;
+      const w = Math.ceil(ctx.measureText(item.label).width) + pad * 2;
+      const h = fontPx + 4;
+      const rx = Math.round(item.x * s - w / 2);
+      const ry = Math.round(item.y * s - h / 2);
+      ctx.fillStyle = item.border;
+      ctx.fillRect(rx - 1, ry - 1, w + 2, h + 2);
+      ctx.fillStyle = '#191422';
+      ctx.fillRect(rx, ry, w, h);
+      ctx.fillStyle = item.color;
+      ctx.fillText(item.label, rx + pad, Math.round(ry + h / 2) + 0.5);
+    }
+  }
+
+  updateAndDrawParticles(ctx, dt, t = 0) {
     const s = this.scale;
     const fontPx = Math.max(11, Math.round(6.2 * s));
     ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
@@ -904,10 +1228,18 @@ export class OfficeRenderer {
       const pxX = Math.round(p.x * s);
       const pxY = Math.round(p.y * s);
       ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-      ctx.fillStyle = '#0d0b14';
-      ctx.fillText(p.text, pxX + 1, pxY + 1);
-      ctx.fillStyle = p.color;
-      ctx.fillText(p.text, pxX, pxY);
+      let textOffsetX = 0;
+      if (p.icon) {
+        const u = Math.max(1, Math.round(s * 0.75));
+        this.drawPixelEmote(ctx, pxX, pxY, p.icon, t, u);
+        textOffsetX = 7 * u;
+      }
+      if (p.text) {
+        ctx.fillStyle = '#0d0b14';
+        ctx.fillText(p.text, pxX + textOffsetX + 1, pxY + 1);
+        ctx.fillStyle = p.color;
+        ctx.fillText(p.text, pxX + textOffsetX, pxY);
+      }
       ctx.globalAlpha = 1;
     }
   }

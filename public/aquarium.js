@@ -222,7 +222,17 @@ export class AquariumEngine {
       coins: 120,
       totalFed: 0,
       autoFeed: false,
-      decor: { bubbler: true, treasure: true, coral: true, clawdStatue: true },
+      cleanliness: 96,
+      lighting: 'reef', // 'reef' | 'warm' | 'deep' | 'sakura'
+      decor: {
+        bubbler: true,
+        treasure: true,
+        coral: true,
+        clawdStatue: true,
+        driftwood: true,
+        clam: true,
+        duckweed: true,
+      },
       fish: [],
     };
 
@@ -232,13 +242,44 @@ export class AquariumEngine {
     this.bubbles = [];
     this.floatingCoins = [];
     this.particles = [];
+    this.ripples = [];
+    this.algaeSpots = [];
+    this.eggs = [];
     this.selectedFishId = null;
     this.hoveredFishId = null;
+    this.tool = 'feed'; // 'feed' | 'play' | 'scrub' | 'tap'
+    this.pointer = { x: WORLD_W / 2, y: WORLD_H / 2, inside: false, down: false };
+    this.playHeartCooldown = 0;
     this.chestOpenTimer = 0;
     this.chestCooldown = 14;
+    this.chestClickCooldown = 0;
+    this.clamOpenTimer = 0;
+    this.clamHasPearl = false;
+    this.clamCooldown = 12;
     this.autoFeedTimer = 18;
     this.saveDebounce = null;
     this.hungerTick = 0;
+    this.algaeTick = 0;
+
+    // Gentle drifting underwater plankton / bioluminescent motes
+    this.plankton = Array.from({ length: 24 }, (_, i) => ({
+      x: (i * 53 + 27) % (WORLD_W - 44) + 22,
+      y: WATER_TOP + 16 + ((i * 31) % (SAND_Y - WATER_TOP - 32)),
+      phase: i * 1.13,
+      speed: 0.4 + (i % 4) * 0.18,
+    }));
+
+    // Floating surface duckweed pads
+    this.duckweedPads = [
+      { x: 38, w: 12, phase: 0.2 },
+      { x: 56, w: 8,  phase: 1.1 },
+      { x: 146, w: 10, phase: 2.0 },
+      { x: 162, w: 7,  phase: 2.8 },
+      { x: 334, w: 11, phase: 0.9 },
+      { x: 350, w: 8,  phase: 1.7 },
+      { x: 446, w: 12, phase: 2.5 },
+      { x: 466, w: 8,  phase: 0.4 },
+    ];
 
     // Pre-generate kelp & sea grass sprite placements along the seabed
     this.kelp = [
@@ -288,14 +329,20 @@ export class AquariumEngine {
       coins: Number(incoming.coins ?? 120),
       totalFed: Number(incoming.totalFed ?? 0),
       autoFeed: Boolean(incoming.autoFeed),
+      cleanliness: Math.max(0, Math.min(100, Number(incoming.cleanliness ?? 96))),
+      lighting: ['reef', 'warm', 'deep', 'sakura'].includes(incoming.lighting) ? incoming.lighting : 'reef',
       decor: {
         bubbler: incoming.decor?.bubbler ?? true,
         treasure: incoming.decor?.treasure ?? true,
         coral: incoming.decor?.coral ?? true,
         clawdStatue: incoming.decor?.clawdStatue ?? true,
+        driftwood: incoming.decor?.driftwood ?? true,
+        clam: incoming.decor?.clam ?? true,
+        duckweed: incoming.decor?.duckweed ?? true,
       },
       fish: incoming.fish.map((f) => ({ ...f })),
     };
+    this.syncAlgaeCount();
 
     const activeIds = new Set();
     for (const f of this.data.fish) {
@@ -428,22 +475,196 @@ export class AquariumEngine {
     this.scheduleSave(true);
   }
 
-  dropFood(wx, wy = WATER_TOP + 8, count = 3) {
+  setTool(tool) {
+    if (['feed', 'play', 'scrub', 'tap'].includes(tool)) {
+      this.tool = tool;
+      sfx.softClick();
+      if (this.onStateChange) this.onStateChange(this.data);
+    }
+  }
+
+  setLighting(mode) {
+    if (['reef', 'warm', 'deep', 'sakura'].includes(mode)) {
+      this.data.lighting = mode;
+      sfx.softClick();
+      this.scheduleSave(true);
+    }
+  }
+
+  syncAlgaeCount() {
+    const clean = this.data.cleanliness ?? 96;
+    const desired = Math.max(0, Math.min(10, Math.floor((100 - clean) / 9)));
+    while (this.algaeSpots.length < desired) {
+      this.algaeSpots.push({
+        x: 28 + Math.random() * (WORLD_W - 56),
+        y: WATER_TOP + 22 + Math.random() * (SAND_Y - WATER_TOP - 44),
+        r: 6 + Math.floor(Math.random() * 5),
+        seed: Math.floor(Math.random() * 100),
+      });
+    }
+    if (this.algaeSpots.length > desired) {
+      this.algaeSpots.length = desired;
+    }
+  }
+
+  scrubAt(wx, wy) {
+    let scrubbed = 0;
+    for (let i = this.algaeSpots.length - 1; i >= 0; i--) {
+      const a = this.algaeSpots[i];
+      if (Math.hypot(wx - a.x, wy - a.y) < a.r + 14) {
+        this.algaeSpots.splice(i, 1);
+        this.data.cleanliness = Math.min(100, (this.data.cleanliness ?? 90) + 10);
+        this.data.coins += 2;
+        scrubbed++;
+        for (let b = 0; b < 4; b++) {
+          this.spawnBubble(a.x + (Math.random() * 12 - 6), a.y + (Math.random() * 8 - 4), 2);
+        }
+        this.spawnParticle(a.x - 8, a.y - 8, '+2 CLEAN!', '#7ef2ff', 'coin');
+      }
+    }
+    if (scrubbed > 0) {
+      for (const f of this.data.fish) {
+        f.happiness = Math.min(100, (f.happiness || 80) + 3);
+      }
+      sfx.coin();
+      this.scheduleSave();
+      return true;
+    }
+    return false;
+  }
+
+  cleanTank() {
+    const hadDirt = (this.data.cleanliness ?? 100) < 98 || this.algaeSpots.length > 0;
+    const bonus = this.algaeSpots.length * 2;
+    this.algaeSpots = [];
+    this.data.cleanliness = 100;
+    if (bonus > 0) this.data.coins += bonus;
+    for (let i = 0; i < 14; i++) {
+      this.spawnBubble(34 + Math.random() * (WORLD_W - 68), WATER_TOP + 24 + Math.random() * (SAND_Y - WATER_TOP - 40), 2);
+    }
+    for (const f of this.data.fish) {
+      f.happiness = Math.min(100, (f.happiness || 80) + 8);
+    }
+    this.spawnParticle(WORLD_W / 2 - 28, WATER_TOP + 42, bonus > 0 ? `SPARKLING! +${bonus}` : 'SPARKLING CLEAN!', '#7ef2ff', bonus > 0 ? 'coin' : null);
+    if (hadDirt) sfx.chimeDone();
+    else sfx.bloop();
+    this.scheduleSave(true);
+  }
+
+  collectAllCoins() {
+    if (this.floatingCoins.length === 0 && !this.clamHasPearl) return 0;
+    let total = 0;
+    for (const c of this.floatingCoins) {
+      total += c.value;
+      this.spawnParticle(c.x - 6, c.y - 6, `+${c.value}`, '#ffdf5e', 'coin');
+    }
+    this.floatingCoins = [];
+    if (this.clamHasPearl && this.data.decor.clam) {
+      total += 15;
+      this.clamHasPearl = false;
+      this.clamOpenTimer = 0;
+      this.clamCooldown = 28;
+      this.spawnParticle(282, SAND_Y - 26, '+15 PEARL!', '#ffe4ff', 'coin');
+    }
+    if (total > 0) {
+      this.data.coins += total;
+      sfx.coin();
+      this.scheduleSave(true);
+    }
+    return total;
+  }
+
+  dropFood(wx, wy = WATER_TOP + 8, count = 3, golden = false) {
     for (let i = 0; i < count; i++) {
-      if (this.pellets.length > 24) this.pellets.shift();
+      if (this.pellets.length > 28) this.pellets.shift();
       this.pellets.push({
         x: Math.max(24, Math.min(WORLD_W - 24, wx + (Math.random() * 24 - 12))),
         y: Math.max(WATER_TOP + 6, Math.min(SAND_Y - 12, wy + (Math.random() * 8 - 4))),
-        vy: 14 + Math.random() * 6,
+        vy: golden ? 12 + Math.random() * 4 : 14 + Math.random() * 6,
         sway: Math.random() * 6.28,
+        golden,
       });
+    }
+    sfx.bloop();
+  }
+
+  dropGoldenTreat() {
+    if (this.data.coins < 10) {
+      this.spawnParticle(WORLD_W / 2 - 28, WATER_TOP + 36, 'NEED 10 COINS', '#ff7b7b');
+      sfx.chimeError();
+      return false;
+    }
+    this.data.coins -= 10;
+    for (let i = 0; i < 4; i++) {
+      this.dropFood(110 + i * 95, WATER_TOP + 10, 1, true);
+    }
+    this.spawnParticle(WORLD_W / 2 - 32, WATER_TOP + 26, 'GOLDEN FEAST!', '#ffdf5e');
+    sfx.chimeDone();
+    this.scheduleSave(true);
+    return true;
+  }
+
+  canBreedFish(fishId) {
+    if (this.data.fish.length + this.eggs.length >= 24) return false;
+    const f = this.data.fish.find((x) => x.id === fishId);
+    if (!f || (f.xp || 0) < 55 || (f.happiness || 0) < 70) return false;
+    const partner = this.data.fish.find((x) => x.id !== f.id && x.species === f.species && (x.xp || 0) >= 55);
+    return Boolean(partner);
+  }
+
+  breedFish(fishId) {
+    if (!this.canBreedFish(fishId)) return false;
+    const parent = this.data.fish.find((x) => x.id === fishId);
+    const sw = this.swimmers.get(fishId);
+    const sp = SPECIES_MAP.get(parent.species);
+    if (!sp) return false;
+    const eggX = Math.max(54, Math.min(WORLD_W - 54, (sw?.x || 220) + (Math.random() * 24 - 12)));
+    this.eggs.push({
+      id: `egg-${Date.now().toString(36)}`,
+      species: parent.species,
+      x: eggX,
+      y: SAND_Y - 4,
+      timer: 6.0,
+      color: sp.colors?.[0] || '#ffe0a3',
+      accent: sp.colors?.[1] || '#ffffff',
+    });
+    for (let i = 0; i < 6; i++) {
+      this.spawnBubble(eggX + (Math.random() * 14 - 7), SAND_Y - 10, 2);
+    }
+    this.spawnParticle(eggX - 18, SAND_Y - 22, 'NEW EGG!', '#ff9db2', 'heart');
+    sfx.chimeJoin();
+    if (this.onStateChange) this.onStateChange(this.data);
+    return true;
+  }
+
+  tapGlassAt(wx, wy) {
+    if (wy <= WATER_TOP || wy >= SAND_Y) return;
+    this.ripples.push({ x: wx, y: wy, r: 4, maxR: 46, life: 0.75, maxLife: 0.75 });
+    for (let i = 0; i < 3; i++) {
+      this.spawnBubble(wx + (Math.random() * 12 - 6), wy + (Math.random() * 8 - 4), 2);
+    }
+    for (const f of this.data.fish) {
+      const sw = this.swimmers.get(f.id);
+      if (!sw) continue;
+      const dx = sw.x - wx;
+      const dy = sw.y - wy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 75 && dist > 1) {
+        sw.vx = (dx / dist) * 62;
+        sw.vy = (dy / dist) * 42;
+        sw.retargetTimer = 1.6;
+        if (f.species === 'pufferfish') {
+          sw.puffTimer = 3.2;
+          this.spawnParticle(sw.x - 10, sw.y - 16, 'PUFF!', '#ffdf5e');
+        }
+      }
     }
     sfx.bloop();
   }
 
   feedAll() {
     for (let i = 0; i < 6; i++) {
-      this.dropFood(70 + i * 74, WATER_TOP + 10, 1);
+      this.dropFood(70 + i * 74, WATER_TOP + 10, 1, false);
     }
   }
 
@@ -491,7 +712,44 @@ export class AquariumEngine {
       }
     }
 
-    // 2. Check clicking a fish (pet / inspect / puff up!)
+    // 1b. Check clickable Giant Clam Pearl!
+    if (this.data.decor.clam && this.clamHasPearl && Math.hypot(wx - 294, wy - (SAND_Y - 8)) < 18) {
+      this.clamHasPearl = false;
+      this.clamOpenTimer = 0;
+      this.clamCooldown = 28;
+      this.data.coins += 15;
+      for (let i = 0; i < 6; i++) this.spawnBubble(294 + (Math.random() * 12 - 6), SAND_Y - 12, 2);
+      this.spawnParticle(276, SAND_Y - 26, '+15 PEARL!', '#ffe4ff', 'coin');
+      sfx.coin();
+      this.scheduleSave(true);
+      return;
+    }
+
+    // 1c. Check clickable Treasure Chest!
+    if (this.data.decor.treasure && this.chestClickCooldown <= 0 && Math.hypot(wx - 346, wy - (SAND_Y - 10)) < 20) {
+      this.chestOpenTimer = 3.5;
+      this.chestClickCooldown = 12;
+      this.chestCooldown = 24;
+      for (let i = 0; i < 7; i++) this.spawnBubble(346 + (Math.random() * 16 - 8), SAND_Y - 10, 2);
+      this.floatingCoins.push({ x: 346, y: SAND_Y - 16, vy: -9, value: 8, life: 16 });
+      this.spawnParticle(328, SAND_Y - 28, 'TREASURE!', '#ffdf5e');
+      sfx.coin();
+      return;
+    }
+
+    // 2. Active tool overrides: SCRUB / TAP / PLAY
+    if (this.tool === 'scrub') {
+      if (this.scrubAt(wx, wy)) return;
+      this.spawnBubble(wx, wy, 2);
+      return;
+    }
+
+    if (this.tool === 'tap') {
+      this.tapGlassAt(wx, wy);
+      return;
+    }
+
+    // 3. Check clicking a fish (pet / inspect / puff up!)
     const hit = this.findFishAt(wx, wy);
     if (hit) {
       this.selectedFishId = hit.id;
@@ -508,16 +766,42 @@ export class AquariumEngine {
       return;
     }
 
-    // 3. Click anywhere in water to drop fish food pellets!
+    // 4. In PLAY mode, clicking drops a playful bubble burst; in FEED mode drops pellets
     if (wy > WATER_TOP && wy < SAND_Y) {
-      this.dropFood(wx, wy, 3);
+      if (this.tool === 'play') {
+        for (let i = 0; i < 5; i++) this.spawnBubble(wx + (Math.random() * 14 - 7), wy + (Math.random() * 10 - 5), 2);
+        sfx.bloop();
+      } else {
+        this.dropFood(wx, wy, 3, false);
+      }
     }
   }
 
   handleHover(wx, wy) {
+    this.pointer.x = wx;
+    this.pointer.y = wy;
+    this.pointer.inside = wy > WATER_TOP && wy < SAND_Y && wx > 12 && wx < WORLD_W - 12;
+
+    if (this.tool === 'scrub' && this.pointer.down && this.pointer.inside) {
+      this.scrubAt(wx, wy);
+    }
+
     const hit = this.findFishAt(wx, wy);
     this.hoveredFishId = hit ? hit.id : null;
-    return Boolean(hit);
+    const overPearl = this.data.decor.clam && this.clamHasPearl && Math.hypot(wx - 294, wy - (SAND_Y - 8)) < 18;
+    const overCoin = this.floatingCoins.some((c) => Math.hypot(wx - c.x, wy - c.y) < 16);
+    return Boolean(hit || overPearl || overCoin);
+  }
+
+  handlePointerDown(wx, wy) {
+    this.pointer.down = true;
+    this.pointer.x = wx;
+    this.pointer.y = wy;
+    if (this.tool === 'scrub') this.scrubAt(wx, wy);
+  }
+
+  handlePointerUp() {
+    this.pointer.down = false;
   }
 
   // --- Simulation Update ---
@@ -528,6 +812,7 @@ export class AquariumEngine {
     }
 
     // Treasure chest periodic bubble burst + bonus coin!
+    if (this.chestClickCooldown > 0) this.chestClickCooldown -= dt;
     if (this.data.decor.treasure) {
       this.chestCooldown -= dt;
       if (this.chestCooldown <= 0) {
@@ -541,6 +826,92 @@ export class AquariumEngine {
         }
       }
       if (this.chestOpenTimer > 0) this.chestOpenTimer -= dt;
+    }
+
+    // Giant Clam pearl cycle (opens to reveal a clickable +15 Coin Pearl!)
+    if (this.data.decor.clam) {
+      if (this.clamOpenTimer > 0) {
+        this.clamOpenTimer -= dt;
+        if (this.clamOpenTimer <= 0) {
+          this.clamHasPearl = false;
+          this.clamCooldown = 20 + Math.random() * 14;
+        }
+      } else {
+        this.clamCooldown -= dt;
+        if (this.clamCooldown <= 0) {
+          this.clamOpenTimer = 14;
+          this.clamHasPearl = true;
+          for (let i = 0; i < 4; i++) this.spawnBubble(294 + (Math.random() * 10 - 5), SAND_Y - 8, 2);
+        }
+      }
+    }
+
+    // Update glass tap ripples
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const rp = this.ripples[i];
+      rp.life -= dt;
+      rp.r += 58 * dt;
+      if (rp.life <= 0) this.ripples.splice(i, 1);
+    }
+
+    // Update hatching fish eggs!
+    for (let i = this.eggs.length - 1; i >= 0; i--) {
+      const egg = this.eggs[i];
+      egg.timer -= dt;
+      if (egg.timer <= 0) {
+        this.eggs.splice(i, 1);
+        const sp = SPECIES_MAP.get(egg.species) || FISH_SPECIES[0];
+        const pool = (egg.species === 'clawd_crab' && this.provider === 'agy')
+          ? AGY_MASCOT_NAMES
+          : (DEFAULT_NAMES[egg.species] || ['Bubbles']);
+        const babyName = `${pool[Math.floor(Math.random() * pool.length)]} Jr`;
+        const baby = {
+          id: `fish-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+          species: egg.species,
+          name: babyName.slice(0, 18),
+          xp: 0,
+          hunger: 100,
+          happiness: 100,
+          adoptedAt: Date.now(),
+        };
+        if (this.data.fish.length < 24) {
+          this.data.fish.push(baby);
+          this.swimmers.set(baby.id, {
+            x: egg.x,
+            y: sp.bottomDweller ? SAND_Y - 2 : SAND_Y - 18,
+            vx: (Math.random() > 0.5 ? 1 : -1) * sp.speed,
+            vy: -18,
+            facing: 1,
+            targetX: 80 + Math.random() * (WORLD_W - 160),
+            targetY: sp.bottomDweller ? SAND_Y - 2 : 120 + Math.random() * 90,
+            retargetTimer: 2,
+            puffTimer: 0,
+            coinTimer: 18,
+            phase: Math.random() * 6.28,
+          });
+          for (let b = 0; b < 8; b++) this.spawnBubble(egg.x + (Math.random() * 18 - 9), SAND_Y - 12, 2);
+          this.spawnParticle(egg.x - 24, SAND_Y - 26, `HATCHED ${baby.name}!`, '#ffdf5e', 'heart');
+          sfx.chimeDone();
+          this.scheduleSave(true);
+        }
+      }
+    }
+
+    // Gentle algae / cleanliness drift (Cherry Shrimp & Crayfish help keep the tank clean!)
+    this.algaeTick += dt;
+    if (this.algaeTick >= 22) {
+      this.algaeTick = 0;
+      const cleaners = this.data.fish.filter((f) => f.species === 'shrimp' || f.species === 'crayfish').length;
+      const netDecay = Math.max(0.5, 2.2 - cleaners * 0.7);
+      if ((this.data.cleanliness ?? 100) > 25 && this.data.fish.length > 0) {
+        this.data.cleanliness = Math.max(25, Math.round(((this.data.cleanliness ?? 100) - netDecay) * 10) / 10);
+        this.syncAlgaeCount();
+      }
+    }
+
+    if (this.playHeartCooldown > 0) this.playHeartCooldown -= dt;
+    if (this.tool === 'play' && this.pointer.inside && Math.random() < dt * 7) {
+      this.spawnBubble(this.pointer.x + (Math.random() * 6 - 3), this.pointer.y + (Math.random() * 6 - 3), 1);
     }
 
     // Optional Auto-Feeder
@@ -633,19 +1004,31 @@ export class AquariumEngine {
         if (bestDist < 12) {
           const idx = this.pellets.indexOf(targetPellet);
           if (idx !== -1) this.pellets.splice(idx, 1);
+          const isGolden = Boolean(targetPellet.golden);
           const prevStage = getGrowthStage(f.xp).label;
-          f.hunger = Math.min(100, (f.hunger || 50) + 18);
-          f.happiness = Math.min(100, (f.happiness || 70) + 10);
-          f.xp = (f.xp || 0) + 5;
+          f.hunger = Math.min(100, (f.hunger || 50) + (isGolden ? 35 : 18));
+          f.happiness = Math.min(100, (f.happiness || 70) + (isGolden ? 25 : 10));
+          f.xp = (f.xp || 0) + (isGolden ? 20 : 5);
           this.data.totalFed = (this.data.totalFed || 0) + 1;
           const nextStage = getGrowthStage(f.xp).label;
           if (nextStage !== prevStage) {
             this.spawnParticle(sw.x - 14, sw.y - 16, `GREW: ${nextStage}!`, '#ffdf5e');
             sfx.chimeDone();
           } else {
-            this.spawnParticle(sw.x - 8, sw.y - 14, '+XP', '#64e38c', 'heart');
+            this.spawnParticle(sw.x - 8, sw.y - 14, isGolden ? '+20 XP!' : '+XP', isGolden ? '#ffdf5e' : '#64e38c', 'heart');
             sfx.bloop();
           }
+          shouldSave = true;
+        }
+      } else if (this.tool === 'play' && this.pointer.inside && !sp.bottomDweller && Math.hypot(this.pointer.x - sw.x, this.pointer.y - sw.y) < 125) {
+        // Playful Bubble Wand chase!
+        const angle = t * 3 + sw.phase;
+        sw.targetX = this.pointer.x + Math.cos(angle) * 16;
+        sw.targetY = Math.max(WATER_TOP + 18, Math.min(SAND_Y - 14, this.pointer.y + Math.sin(angle) * 12));
+        if (Math.hypot(this.pointer.x - sw.x, this.pointer.y - sw.y) < 28 && this.playHeartCooldown <= 0) {
+          this.playHeartCooldown = 1.8;
+          f.happiness = Math.min(100, (f.happiness || 80) + 3);
+          this.spawnParticle(sw.x - 4, sw.y - 14, '', '#ff8fa3', 'heart');
           shouldSave = true;
         }
       } else {
@@ -656,6 +1039,26 @@ export class AquariumEngine {
           const maxY = WATER_TOP + 24 + sp.prefDepth[1] * (SAND_Y - WATER_TOP - 36);
           sw.targetX = 36 + Math.random() * (WORLD_W - 72);
           sw.targetY = sp.bottomDweller ? SAND_Y - 2 : minY + Math.random() * (maxY - minY);
+        }
+
+        // Gentle same-species schooling cohesion!
+        if (!sp.bottomDweller) {
+          let sx = 0, sy = 0, count = 0;
+          for (const other of this.data.fish) {
+            if (other.id === f.id || other.species !== f.species) continue;
+            const osw = this.swimmers.get(other.id);
+            if (!osw) continue;
+            const d = Math.hypot(osw.x - sw.x, osw.y - sw.y);
+            if (d > 18 && d < 85) {
+              sx += osw.x;
+              sy += osw.y;
+              count++;
+            }
+          }
+          if (count > 0) {
+            sw.targetX = sw.targetX * 0.88 + (sx / count) * 0.12;
+            sw.targetY = sw.targetY * 0.88 + (sy / count) * 0.12;
+          }
         }
       }
 
@@ -698,10 +1101,29 @@ export class AquariumEngine {
     // 3. Sandy Seabed & Pebbles
     this.drawSeabed(ctx);
 
-    // 4. Sinking Food Pellets
+    // 4. Sinking Food Pellets (standard + glowing golden treats!)
     for (const p of this.pellets) {
-      px(ctx, p.x - 1, p.y - 1, 3, 3, OUT);
-      px(ctx, p.x, p.y, 2, 2, '#d98a43');
+      if (p.golden) {
+        const pulse = Math.floor(t * 8) % 2 === 0;
+        px(ctx, p.x - 2, p.y - 2, 5, 5, OUT);
+        px(ctx, p.x - 1, p.y - 1, 3, 3, pulse ? '#fff099' : '#ffbe3b');
+        px(ctx, p.x, p.y - 1, 1, 1, '#ffffff');
+      } else {
+        px(ctx, p.x - 1, p.y - 1, 3, 3, OUT);
+        px(ctx, p.x, p.y, 2, 2, '#d98a43');
+      }
+    }
+
+    // 4b. Wobbling Hatching Eggs tucked on the seabed
+    for (const egg of this.eggs) {
+      const wob = Math.round(Math.sin(t * 14) * (egg.timer < 2 ? 1.5 : 0.6));
+      const ex = Math.round(egg.x + wob);
+      const ey = Math.round(egg.y);
+      px(ctx, ex - 4, ey - 8, 8, 9, OUT);
+      px(ctx, ex - 3, ey - 7, 6, 7, egg.color);
+      px(ctx, ex - 2, ey - 6, 2, 2, egg.accent);
+      px(ctx, ex + 1, ey - 4, 2, 2, egg.accent);
+      px(ctx, ex - 2, ey - 7, 1, 1, '#ffffff');
     }
 
     // 5. Pixel Fish & Bottom Dwellers (sorted by Y)
@@ -726,10 +1148,70 @@ export class AquariumEngine {
       px(ctx, c.x - 1, c.y + bob, 2, 2, '#d9841e');
     }
 
-    // 7. Rising Pixel Bubbles
+    // 7. Rising Pixel Bubbles & Ambient Plankton
     for (const b of this.bubbles) {
       px(ctx, b.x, b.y, b.size, b.size, 'rgba(180, 245, 255, 0.55)');
       px(ctx, b.x, b.y, 1, 1, '#ffffff');
+    }
+    const isDeep = this.data.lighting === 'deep';
+    for (const m of this.plankton) {
+      const mx = Math.round(m.x + Math.sin(t * m.speed + m.phase) * 7);
+      const my = Math.round(m.y + Math.cos(t * m.speed * 0.8 + m.phase) * 5);
+      const glow = 0.25 + Math.max(0, Math.sin(t * 2 + m.phase)) * (isDeep ? 0.65 : 0.25);
+      ctx.fillStyle = isDeep
+        ? `rgba(126, 242, 255, ${glow.toFixed(2)})`
+        : this.data.lighting === 'sakura'
+          ? `rgba(255, 190, 224, ${glow.toFixed(2)})`
+          : `rgba(220, 252, 255, ${glow.toFixed(2)})`;
+      ctx.fillRect(mx, my, 1, 1);
+    }
+
+    // 7b. Glass Tap Ripple Rings, Algae Spots, and Active Tool Cursor FX
+    for (const rp of this.ripples) {
+      const alpha = Math.max(0, rp.life / rp.maxLife) * 0.7;
+      ctx.strokeStyle = `rgba(184, 250, 255, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(Math.round(rp.x), Math.round(rp.y), Math.round(rp.r), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Subtle murky green glass tint only if tank gets dirty (< 65%)
+    const clean = this.data.cleanliness ?? 100;
+    if (clean < 65) {
+      const haze = ((65 - clean) / 65) * 0.2;
+      ctx.fillStyle = `rgba(52, 118, 64, ${haze.toFixed(2)})`;
+      ctx.fillRect(12, WATER_TOP, WORLD_W - 24, SAND_Y - WATER_TOP);
+    }
+
+    // Scrubbable pixel algae patches on front glass
+    for (const a of this.algaeSpots) {
+      const ax = Math.round(a.x);
+      const ay = Math.round(a.y);
+      px(ctx, ax - a.r, ay - 2, a.r * 2, 4, 'rgba(68, 145, 78, 0.52)');
+      px(ctx, ax - 3, ay - a.r + 1, 6, a.r * 2 - 2, 'rgba(84, 168, 86, 0.48)');
+      px(ctx, ax - 2, ay - 2, 3, 2, 'rgba(130, 212, 110, 0.55)');
+    }
+
+    // Active Tool visual cursor inside water (Bubble Wand Lure / Glass Sponge)
+    if (this.pointer.inside) {
+      const pxX = Math.round(this.pointer.x);
+      const pxY = Math.round(this.pointer.y);
+      if (this.tool === 'play') {
+        const pulse = Math.floor(t * 8) % 2 === 0;
+        px(ctx, pxX - 3, pxY - 3, 7, 7, pulse ? 'rgba(92, 225, 230, 0.4)' : 'rgba(255, 190, 85, 0.4)');
+        px(ctx, pxX - 1, pxY - 1, 3, 3, '#ffffff');
+        px(ctx, pxX, pxY - 4, 1, 2, '#ffdf5e');
+        px(ctx, pxX, pxY + 3, 1, 2, '#ffdf5e');
+        px(ctx, pxX - 4, pxY, 2, 1, '#ffdf5e');
+        px(ctx, pxX + 3, pxY, 2, 1, '#ffdf5e');
+      } else if (this.tool === 'scrub') {
+        px(ctx, pxX - 6, pxY - 4, 12, 8, OUT);
+        px(ctx, pxX - 5, pxY - 3, 10, 6, '#f5d451');
+        px(ctx, pxX - 5, pxY + 1, 10, 2, '#52a866');
+        px(ctx, pxX - 3, pxY - 2, 1, 1, '#c49b21');
+        px(ctx, pxX + 2, pxY - 1, 1, 1, '#c49b21');
+      }
     }
 
     // 8. Glass Tank Wooden Hood & Rim Frame
@@ -753,12 +1235,22 @@ export class AquariumEngine {
     ctx.fillStyle = '#191626';
     ctx.fillRect(0, 0, WORLD_W, WATER_TOP);
 
-    // Layered deep-water pixel bands based on theme
-    const bands = this.theme === 'day'
-      ? ['#2ba6c9', '#238bb0', '#1d7399', '#175c80', '#134969']
-      : this.theme === 'sunset'
-        ? ['#45598a', '#354878', '#273866', '#1e2c54', '#162142']
-        : ['#103554', '#0e2d4a', '#0c243d', '#091c30', '#071526'];
+    // Layered deep-water pixel bands based on custom Aquarium LED Lighting + Studio Theme
+    const light = this.data.lighting || 'reef';
+    let bands;
+    if (light === 'warm') {
+      bands = ['#3c6e78', '#2f5866', '#254657', '#1d3647', '#152736'];
+    } else if (light === 'deep') {
+      bands = ['#0a1d36', '#08162b', '#061124', '#050c1a', '#030812'];
+    } else if (light === 'sakura') {
+      bands = ['#4a3f78', '#3c3369', '#2e2757', '#221d45', '#171433'];
+    } else {
+      bands = this.theme === 'day'
+        ? ['#2ba6c9', '#238bb0', '#1d7399', '#175c80', '#134969']
+        : this.theme === 'sunset'
+          ? ['#45598a', '#354878', '#273866', '#1e2c54', '#162142']
+          : ['#103554', '#0e2d4a', '#0c243d', '#091c30', '#071526'];
+    }
 
     const bandH = Math.ceil((SAND_Y - WATER_TOP) / bands.length);
     bands.forEach((col, i) => {
@@ -768,9 +1260,15 @@ export class AquariumEngine {
 
     // Animated swaying underwater light rays (god rays)
     ctx.save();
-    ctx.fillStyle = this.theme === 'night'
-      ? 'rgba(110, 225, 255, 0.05)'
-      : 'rgba(255, 245, 200, 0.08)';
+    ctx.fillStyle = light === 'warm'
+      ? 'rgba(255, 206, 130, 0.09)'
+      : light === 'deep'
+        ? 'rgba(92, 225, 230, 0.045)'
+        : light === 'sakura'
+          ? 'rgba(255, 168, 214, 0.075)'
+          : this.theme === 'night'
+            ? 'rgba(110, 225, 255, 0.05)'
+            : 'rgba(255, 245, 200, 0.08)';
     for (let i = 0; i < 5; i++) {
       const rx = 55 + i * 96 + Math.sin(t * 0.7 + i) * 14;
       ctx.beginPath();
@@ -784,10 +1282,31 @@ export class AquariumEngine {
     ctx.restore();
 
     // Animated sparkling water surface wave line
+    const surfCol = light === 'warm'
+      ? '#ffd89b'
+      : light === 'deep'
+        ? '#4ed4e8'
+        : light === 'sakura'
+          ? '#ffb8de'
+          : (this.theme === 'night' ? '#5ce1e6' : '#a8f9ff');
     for (let x = 8; x < WORLD_W - 8; x += 6) {
       const wy = WATER_TOP + Math.round(Math.sin(t * 3 + x * 0.08) * 1.5);
-      px(ctx, x, wy, 5, 2, this.theme === 'night' ? '#5ce1e6' : '#a8f9ff');
+      px(ctx, x, wy, 5, 2, surfCol);
       px(ctx, x + 1, wy + 2, 4, 1, 'rgba(255,255,255,0.22)');
+    }
+
+    // Floating Surface Duckweed Pads
+    if (this.data.decor.duckweed) {
+      for (const pad of this.duckweedPads) {
+        const swayX = Math.round(pad.x + Math.sin(t * 1.4 + pad.phase) * 3);
+        const swayY = WATER_TOP + Math.round(Math.sin(t * 2.6 + pad.phase) * 1);
+        px(ctx, swayX - 1, swayY - 1, pad.w + 2, 4, OUT);
+        px(ctx, swayX, swayY, pad.w, 2, '#3ea35f');
+        px(ctx, swayX + 1, swayY, Math.max(2, pad.w - 4), 1, '#79d68b');
+        // Tiny hanging rootlets
+        px(ctx, swayX + 2, swayY + 3, 1, 3, 'rgba(92, 178, 110, 0.55)');
+        px(ctx, swayX + pad.w - 3, swayY + 3, 1, 4, 'rgba(92, 178, 110, 0.45)');
+      }
     }
   }
 
@@ -894,7 +1413,46 @@ export class AquariumEngine {
       }
     }
 
-    // Sunken Treasure Chest (opens periodically!)
+    // Sunken Mossy Driftwood Arch (left-center)
+    if (this.data.decor.driftwood) {
+      const dx = 104, dy = SAND_Y - 26;
+      px(ctx, dx + 2, dy + 12, 8, 15, OUT);
+      px(ctx, dx + 3, dy + 13, 6, 13, '#63422c');
+      px(ctx, dx + 36, dy + 10, 8, 17, OUT);
+      px(ctx, dx + 37, dy + 11, 6, 15, '#593b27');
+      px(ctx, dx + 6, dy + 4, 34, 9, OUT);
+      px(ctx, dx + 7, dy + 5, 32, 7, '#755036');
+      px(ctx, dx + 9, dy + 5, 28, 2, '#916747');
+      // Cozy moss tuft on arch
+      px(ctx, dx + 13, dy + 3, 12, 3, '#3b9659');
+      px(ctx, dx + 15, dy + 2, 7, 2, '#64c97d');
+    }
+
+    // Giant Pearl Clam (right-center seabed — opens to reveal a clickable +15 Coin Pearl!)
+    if (this.data.decor.clam) {
+      const cx = 282, cy = SAND_Y - 12;
+      const isOpen = this.clamOpenTimer > 0;
+      px(ctx, cx, cy + 4, 24, 9, OUT);
+      px(ctx, cx + 1, cy + 5, 22, 7, '#9e88a8');
+      px(ctx, cx + 3, cy + 6, 18, 3, '#c7b4d1');
+      if (isOpen) {
+        // Open upper shell + shimmering pearl!
+        px(ctx, cx + 1, cy - 5, 22, 8, OUT);
+        px(ctx, cx + 2, cy - 4, 20, 6, '#b8a0c4');
+        px(ctx, cx + 4, cy - 3, 16, 2, '#dfd0e8');
+        if (this.clamHasPearl) {
+          const glow = Math.floor(t * 6) % 2 === 0;
+          px(ctx, cx + 9, cy + 1, 6, 6, OUT);
+          px(ctx, cx + 10, cy + 2, 4, 4, glow ? '#ffffff' : '#ffe6ff');
+          px(ctx, cx + 11, cy + 2, 2, 2, '#c8f7ff');
+        }
+      } else {
+        px(ctx, cx + 1, cy + 1, 22, 4, OUT);
+        px(ctx, cx + 2, cy + 2, 20, 3, '#b8a0c4');
+      }
+    }
+
+    // Sunken Treasure Chest (opens periodically or on click!)
     if (this.data.decor.treasure) {
       const isOpen = this.chestOpenTimer > 0;
       const chestImg = getAsset(isOpen ? 'aq_chest_open' : 'aq_chest_closed');
@@ -935,8 +1493,14 @@ export class AquariumEngine {
     px(ctx, 0, 0, WORLD_W, 18, '#1b1626');
     px(ctx, 4, 2, WORLD_W - 8, 12, '#2a2238');
     px(ctx, 4, 13, WORLD_W - 8, 3, '#3f3454');
-    // Overhead aquarium LED light bar
-    const ledCol = this.theme === 'night' ? '#5ce1e6' : this.theme === 'sunset' ? '#ffbe55' : '#ffffff';
+    // Overhead aquarium LED light bar (matches selected Aquarium LED lighting mode!)
+    const ledCol = this.data.lighting === 'warm'
+      ? '#ffbe55'
+      : this.data.lighting === 'deep'
+        ? '#7a6bff'
+        : this.data.lighting === 'sakura'
+          ? '#ff94c8'
+          : (this.theme === 'night' ? '#5ce1e6' : this.theme === 'sunset' ? '#ffbe55' : '#ffffff');
     px(ctx, 56, 15, WORLD_W - 112, 2, ledCol);
     // Thick glass tank vertical side walls & silicone glass edge highlights
     px(ctx, 0, 0, 12, WORLD_H, '#161221');
@@ -1003,12 +1567,18 @@ export class AquariumEngine {
           : Math.round(sw.y);
       ctx.translate(Math.round(sw.x), drawY);
 
-      if (isJelly && this.theme === 'night') {
-        const grad = ctx.createRadialGradient(0, -2, 2, 0, -2, 22 * stage.scale);
-        grad.addColorStop(0, 'rgba(160, 140, 255, 0.32)');
-        grad.addColorStop(1, 'rgba(160, 140, 255, 0)');
+      const isDeepGlow = this.data.lighting === 'deep';
+      if ((isJelly && (this.theme === 'night' || isDeepGlow)) || (isDeepGlow && (f.species === 'neon_tetra' || f.species === 'crayfish' || isAgyMascot))) {
+        const glowCol = isJelly
+          ? 'rgba(176, 148, 255, 0.42)'
+          : f.species === 'crayfish'
+            ? 'rgba(72, 165, 255, 0.34)'
+            : 'rgba(92, 235, 255, 0.36)';
+        const grad = ctx.createRadialGradient(0, -2, 2, 0, -2, 24 * stage.scale);
+        grad.addColorStop(0, glowCol);
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = grad;
-        ctx.fillRect(-24, -24, 48, 48);
+        ctx.fillRect(-26, -26, 52, 52);
       }
 
       const flipX = (isJelly || isCrab) ? 1 : sw.facing;
@@ -1201,9 +1771,16 @@ export class AquariumEngine {
     // Top-left crisp Aquarium Banner & Hint (with custom pixel coin icon)
     const hintFont = Math.max(10, Math.round(4.8 * s));
     ctx.font = `700 ${hintFont}px Consolas, "Courier New", monospace`;
-    const reefTitle = this.provider === 'agy' ? 'AGY FISH TANK' : 'CLAUDE FISH TANK';
-    const leftPart = `${reefTitle}  ·  ${this.data.fish.length} FISH  ·  `;
-    const rightPart = `${this.data.coins} COINS  ·  CLICK WATER TO FEED`;
+    const reefTitle = this.provider === 'agy' ? 'AGY TANK' : 'CLAUDE TANK';
+    const cleanPct = Math.round(this.data.cleanliness ?? 100);
+    const toolHints = {
+      feed: 'CLICK WATER TO FEED',
+      play: 'MOVE WAND TO PLAY',
+      scrub: 'DRAG TO SCRUB ALGAE',
+      tap: 'TAP GLASS FOR RIPPLES',
+    };
+    const leftPart = `${reefTitle} · ${this.data.fish.length} FISH · ${cleanPct}% CLEAN · `;
+    const rightPart = `${this.data.coins} · ${toolHints[this.tool] || toolHints.feed}`;
     const coinSz = Math.max(8, Math.round(hintFont * 0.85));
     const bx = Math.round(14 * s);
     const by = Math.round(18 * s);

@@ -71,11 +71,16 @@ function createDefaultAquarium() {
     coins: 120,
     totalFed: 0,
     autoFeed: false,
+    cleanliness: 96,
+    lighting: 'reef',
     decor: {
       bubbler: true,
       treasure: true,
       coral: true,
       clawdStatue: true,
+      driftwood: true,
+      clam: true,
+      duckweed: true,
     },
     fish: [
       {
@@ -175,9 +180,11 @@ const ROLE_NAMES = {
 
 const agents = new Map();
 const activityLog = [];
+const recentCollabs = [];
 const sseClients = new Set();
 let totalToolsExecuted = 0;
 let avatarCounter = 0;
+let collabSeq = 1;
 let demoRunning = false;
 let demoInterval = null;
 let demoCounter = 0;
@@ -254,16 +261,33 @@ function broadcast(eventType, payload) {
   }
 }
 
+function pushCollab({ fromId, toId, type = 'handoff', label = 'SYNC', note = '' }) {
+  if (!fromId || !toId || fromId === toId) return;
+  const now = Date.now();
+  recentCollabs.push({
+    id: `c-${now.toString(36)}-${collabSeq++}`,
+    fromId,
+    toId,
+    type,
+    label,
+    note,
+    ts: now,
+  });
+  while (recentCollabs.length > 10) recentCollabs.shift();
+}
+
 function getSnapshot() {
+  const now = Date.now();
   const realCount = [...agents.values()].filter((a) => !a.isDemo).length;
   return {
-    now: Date.now(),
+    now,
     demoRunning,
     realCount,
     connectedClients: sseClients.size,
     totalToolsExecuted,
     agents: [...agents.values()].sort((a, b) => a.startedAt - b.startedAt),
     activityLog: activityLog.slice(0, 25),
+    recentCollabs: recentCollabs.filter((c) => now - c.ts < 10_000),
   };
 }
 
@@ -410,6 +434,14 @@ function handleHookPayload(rawPayload) {
         recordAction: true,
       });
       pushLog({ agentId: agent.id, agentName: agent.name, status: mapped.status, text: detail });
+      if (['SendMessage', 'send_message', 'Agent', 'Task', 'invoke_subagent'].includes(toolName)) {
+        const peer = [...agents.values()].find(
+          (a) => a.id !== agent.id && (a.sessionId === sessionId || a.project === project) && a.status !== 'leaving'
+        );
+        if (peer) {
+          pushCollab({ fromId: agent.id, toId: peer.id, type: 'sync', label: 'MSG', note: 'Syncing with team' });
+        }
+      }
       break;
     }
 
@@ -461,6 +493,9 @@ function handleHookPayload(rawPayload) {
         recordAction: true,
       });
       pushLog({ agentId: agent.id, agentName: agent.name, status: 'meeting', text: `spawned (${agentType}): ${desc}` });
+      if (agents.has(sessionId)) {
+        pushCollab({ fromId: sessionId, toId: agent.id, type: 'handoff', label: 'TASK', note: 'Delegating task!' });
+      }
       break;
     }
 
@@ -470,9 +505,12 @@ function handleHookPayload(rawPayload) {
       const existing = key ? agents.get(key) : [...agents.values()].find((a) => a.parentId === sessionId && a.status !== 'leaving');
       if (existing) {
         existing.status = 'leaving';
-        existing.detail = 'Mission complete ✓';
+        existing.detail = 'Mission complete';
         existing.lastActiveAt = now;
         pushLog({ agentId: existing.id, agentName: existing.name, status: 'done', text: 'finished subagent task' });
+        if (agents.has(sessionId)) {
+          pushCollab({ fromId: existing.id, toId: sessionId, type: 'done', label: 'DONE', note: 'Task wrapped!' });
+        }
         setTimeout(() => {
           agents.delete(existing.id);
           broadcast('state', getSnapshot());
@@ -661,6 +699,15 @@ function pickDemoAction(role) {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+const DEMO_COLLAB_BEATS = [
+  { from: 'demo-opus',  to: 'demo-neon',  type: 'handoff', label: 'SPEC',  note: 'Spec ready!',     log: 'handed design spec to Neon Coder' },
+  { from: 'demo-qa',    to: 'demo-neon',  type: 'review',  label: 'DIFF',  note: 'Pair review?',    log: 'walked over to pair-review with Neon Coder' },
+  { from: 'demo-scout', to: 'demo-opus',  type: 'handoff', label: 'FIND',  note: 'Found the file!', log: 'sent codebase findings to Lead' },
+  { from: 'demo-ops',   to: 'demo-opus',  type: 'done',    label: 'BUILD', note: 'Build is green!', log: 'pinged Lead: CI build green' },
+  { from: 'demo-neon',  to: 'demo-qa',    type: 'handoff', label: 'PR',    note: 'Ready for QA!',   log: 'tossed PR over to Pixel QA' },
+  { from: 'demo-opus',  to: 'demo-scout', type: 'huddle',  label: 'SYNC',  note: 'Quick huddle!',   log: 'started a Design Loft huddle with Scout' },
+];
+
 function startDemo() {
   if (demoRunning) return;
   demoRunning = true;
@@ -685,10 +732,37 @@ function startDemo() {
   pushLog({ agentId: 'demo-opus', agentName: 'Demo Team', status: 'meeting', text: '5 specialists clocked into their wings!' });
   broadcast('state', getSnapshot());
 
+  // Kickoff collaboration packet right after agents enter
+  setTimeout(() => {
+    if (!demoRunning) return;
+    if (agents.has('demo-opus') && agents.has('demo-neon')) {
+      pushCollab({ fromId: 'demo-opus', toId: 'demo-neon', type: 'handoff', label: 'SPEC', note: 'Kickoff spec!' });
+      broadcast('state', getSnapshot());
+    }
+  }, 1600);
+
+  let demoTick = 0;
   demoInterval = setInterval(() => {
     if (!demoRunning) return;
     const demoAgents = [...agents.values()].filter((a) => a.isDemo);
     if (demoAgents.length === 0) return;
+    demoTick++;
+
+    // Every 3rd beat (~33%), trigger a synchronized team collaboration moment!
+    if (demoTick % 3 === 0) {
+      const beat = DEMO_COLLAB_BEATS[Math.floor(Math.random() * DEMO_COLLAB_BEATS.length)];
+      const from = agents.get(beat.from);
+      const to = agents.get(beat.to);
+      if (from && to) {
+        pushCollab({ fromId: from.id, toId: to.id, type: beat.type, label: beat.label, note: beat.note });
+        from.lastActiveAt = Date.now();
+        to.lastActiveAt = Date.now();
+        pushLog({ agentId: from.id, agentName: from.name, provider: 'demo', status: 'meeting', text: beat.log });
+        broadcast('state', getSnapshot());
+        return;
+      }
+    }
+
     const picked = demoAgents[Math.floor(Math.random() * demoAgents.length)];
     const act = pickDemoAction(picked.role);
     picked.status = act.status;
@@ -827,11 +901,16 @@ const server = http.createServer(async (req, res) => {
         coins: Math.max(0, Math.min(99999, Number(body.coins ?? aquariumState.coins) || 0)),
         totalFed: Math.max(0, Number(body.totalFed ?? aquariumState.totalFed) || 0),
         autoFeed: Boolean(body.autoFeed),
+        cleanliness: Math.max(0, Math.min(100, Number(body.cleanliness ?? aquariumState.cleanliness ?? 96))),
+        lighting: ['reef', 'warm', 'deep', 'sakura'].includes(body.lighting) ? body.lighting : (aquariumState.lighting || 'reef'),
         decor: {
           bubbler: body.decor?.bubbler ?? true,
           treasure: body.decor?.treasure ?? true,
           coral: body.decor?.coral ?? true,
           clawdStatue: body.decor?.clawdStatue ?? true,
+          driftwood: body.decor?.driftwood ?? true,
+          clam: body.decor?.clam ?? true,
+          duckweed: body.decor?.duckweed ?? true,
         },
         fish: body.fish.slice(0, 30).map((f) => ({
           id: String(f.id || `fish-${Date.now()}`),

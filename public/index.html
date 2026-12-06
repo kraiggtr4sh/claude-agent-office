@@ -61,11 +61,23 @@
         <button class="px-btn" id="btn-spawn" title="Spawn an extra pixel subagent">
           + AGENT
         </button>
+        <button class="px-btn" id="btn-huddle" title="Call teammates into a quick Design Loft huddle">
+          HUDDLE
+        </button>
         <button class="px-btn btn-accent" id="btn-back-office" hidden title="Return to Office (Esc)">
           <img src="/assets/icons/back.svg" alt="" class="px-icon" />OFFICE
         </button>
         <button class="px-btn btn-aqua" id="btn-feed" hidden title="Drop fish food across the aquarium">
           <img src="/assets/icons/food.svg" alt="" class="px-icon" />FEED ALL
+        </button>
+        <button class="px-btn" id="btn-golden-treat" hidden title="Drop golden feast pellets (+20 XP, +25 Happy, costs 10 coins)">
+          <img src="/assets/icons/coin.svg" alt="" class="px-icon" />TREAT 10
+        </button>
+        <button class="px-btn" id="btn-clean-tank" hidden title="Scrub algae & sparkle-clean the tank">
+          <img src="/assets/icons/bubble.svg" alt="" class="px-icon" />CLEAN
+        </button>
+        <button class="px-btn" id="btn-collect-coins" hidden title="Collect all floating Shell Coins & Pearls">
+          COLLECT
         </button>
         <button class="px-btn" id="btn-terminal" title="Toggle Built-in Studio Terminal (Ctrl+`)">
           <img src="/assets/icons/terminal.svg" alt="" class="px-icon" />TERM
@@ -161,11 +173,36 @@
           </div>
 
           <div class="panel-section feed-section">
-            <div class="panel-header">
-              <span>ACTIVITY LOG</span>
-              <span class="panel-hint">LIVE</span>
+            <div class="panel-header panel-header-tabs">
+              <div class="side-tabs" role="tablist">
+                <button type="button" class="side-tab active" id="tab-group-chat" role="tab" aria-selected="true">
+                  GROUP CHAT<span class="tab-unread" id="chat-unread" hidden>0</span>
+                </button>
+                <button type="button" class="side-tab" id="tab-activity-log" role="tab" aria-selected="false">
+                  ACTIVITY
+                </button>
+              </div>
+              <span class="panel-hint" id="chat-channel-label">#agy-studio</span>
             </div>
-            <div class="feed-list" id="feed-list"></div>
+
+            <!-- Agent Group Chat Pane -->
+            <div class="gchat-pane" id="gchat-pane">
+              <div class="gchat-list" id="gchat-list" role="log" aria-live="polite"></div>
+              <div class="gchat-typing" id="gchat-typing" hidden></div>
+              <div class="gchat-quick-bar">
+                <button type="button" class="gchat-chip" data-chat-prompt="status?">STATUS?</button>
+                <button type="button" class="gchat-chip" data-chat-prompt="huddle!">HUDDLE!</button>
+                <button type="button" class="gchat-chip" data-chat-prompt="coffee break?">COFFEE?</button>
+                <button type="button" class="gchat-chip" data-chat-prompt="nice work team, ship it!">SHIP IT!</button>
+              </div>
+              <form class="gchat-form" id="gchat-form" autocomplete="off">
+                <input type="text" class="gchat-input" id="gchat-input" maxlength="160" placeholder="Message team (@name, huddle, status)..." spellcheck="false" />
+                <button type="submit" class="gchat-send">SEND</button>
+              </form>
+            </div>
+
+            <!-- Live Activity Feed Pane -->
+            <div class="feed-list" id="feed-list" hidden></div>
           </div>
         </div>
 
@@ -187,11 +224,37 @@
               <span class="panel-count" id="aqua-coins-side"><img src="/assets/icons/coin.svg" alt="" class="px-icon" /> 120</span>
             </div>
             <div class="aqua-controls">
+              <div class="aqua-health-row">
+                <span>CLEAN <strong id="aqua-clean-val">96%</strong></span>
+                <span id="aqua-species-val">2/14 SPECIES</span>
+              </div>
+              <div class="meter-bar"><div class="meter-fill" id="aqua-clean-bar" style="width:96%;background:#5ce1e6"></div></div>
+
+              <div class="aqua-sublabel">CURSOR TOOL</div>
+              <div class="aqua-pill-row" id="aqua-tool-grid">
+                <button type="button" class="mini-toggle on" data-tool="feed" title="Click water to drop pellets">Feed</button>
+                <button type="button" class="mini-toggle" data-tool="play" title="Move bubble wand so fish chase it">Wand</button>
+                <button type="button" class="mini-toggle" data-tool="scrub" title="Drag sponge over green glass algae for +2 coins">Scrub</button>
+                <button type="button" class="mini-toggle" data-tool="tap" title="Tap glass for water ripples">Tap</button>
+              </div>
+
+              <div class="aqua-sublabel">TANK LED LIGHT</div>
+              <div class="aqua-pill-row" id="aqua-light-grid">
+                <button type="button" class="mini-toggle on" data-light="reef">Reef</button>
+                <button type="button" class="mini-toggle" data-light="warm">Warm</button>
+                <button type="button" class="mini-toggle" data-light="deep">Deep</button>
+                <button type="button" class="mini-toggle" data-light="sakura">Sakura</button>
+              </div>
+
+              <div class="aqua-sublabel">DECOR &amp; CARE</div>
               <div class="decor-grid" id="decor-grid">
                 <button class="mini-toggle" data-decor="bubbler"><img src="/assets/icons/bubble.svg" alt="" class="px-icon" />Bubbler</button>
                 <button class="mini-toggle" data-decor="treasure"><img src="/assets/icons/chest.svg" alt="" class="px-icon" />Chest</button>
                 <button class="mini-toggle" data-decor="coral"><img src="/assets/icons/coral.svg" alt="" class="px-icon" />Coral</button>
                 <button class="mini-toggle" data-decor="clawdStatue" id="btn-decor-statue"><img src="/favicon.svg" alt="" class="prov-icon-sm" id="decor-statue-icon" /><span id="decor-statue-label">Claude</span></button>
+                <button class="mini-toggle" data-decor="driftwood">Wood</button>
+                <button class="mini-toggle" data-decor="clam">Clam</button>
+                <button class="mini-toggle" data-decor="duckweed">Moss</button>
                 <button class="mini-toggle" id="btn-autofeed"><img src="/assets/icons/bot.svg" alt="" class="px-icon" />Auto-Feed</button>
               </div>
               <div class="aqua-tip" id="aqua-tip">Saved automatically · Coding in Claude CLI earns +5 coins per tool!</div>

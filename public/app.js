@@ -1,6 +1,8 @@
 import { TILE, ZONES, FURNITURE, findPath } from './office-map.js';
 import { OfficeRenderer } from './renderer.js';
 import { AquariumEngine, FISH_SPECIES, getGrowthStage, getDisplayFishName } from './aquarium.js';
+import { InteractionDirector } from './interactions.js';
+import { StudioGroupChat } from './group-chat.js';
 import { sfx } from './sound.js';
 import { initStudioTerminal } from './terminal-ui.js';
 
@@ -42,6 +44,11 @@ const inspectorBody = document.getElementById('inspector-body');
 
 // Aquarium sidebar elements
 const aquaCoinsSide = document.getElementById('aqua-coins-side');
+const aquaCleanVal = document.getElementById('aqua-clean-val');
+const aquaCleanBar = document.getElementById('aqua-clean-bar');
+const aquaSpeciesVal = document.getElementById('aqua-species-val');
+const aquaToolGrid = document.getElementById('aqua-tool-grid');
+const aquaLightGrid = document.getElementById('aqua-light-grid');
 const fishCountEl = document.getElementById('fish-count');
 const fishRosterEl = document.getElementById('fish-roster');
 const fishShopEl = document.getElementById('fish-shop');
@@ -57,8 +64,12 @@ const btnSound = document.getElementById('btn-sound');
 const btnDemo = document.getElementById('btn-demo');
 const btnEmptyDemo = document.getElementById('btn-empty-demo');
 const btnSpawn = document.getElementById('btn-spawn');
+const btnHuddle = document.getElementById('btn-huddle');
 const btnBackOffice = document.getElementById('btn-back-office');
 const btnFeed = document.getElementById('btn-feed');
+const btnGoldenTreat = document.getElementById('btn-golden-treat');
+const btnCleanTank = document.getElementById('btn-clean-tank');
+const btnCollectCoins = document.getElementById('btn-collect-coins');
 const btnPanel = document.getElementById('btn-panel');
 const btnCloseInspector = document.getElementById('btn-close-inspector');
 const btnCloseFishInspector = document.getElementById('btn-close-fish-inspector');
@@ -178,6 +189,7 @@ function setProvider(mode, playSfx = true) {
   renderer.provider = activeProvider;
   aquarium.provider = activeProvider;
   if (studioTerminal) studioTerminal.setProvider(activeProvider);
+  if (groupChat) groupChat.setProvider(activeProvider);
 
   syncSnapshot(latestRawSnapshot);
   updateAquariumUI(aquarium.data);
@@ -323,6 +335,65 @@ function setEntityTarget(ent, target) {
   if (ent.walking) ent.seated = false;
 }
 
+let groupChat = null;
+
+const interactions = new InteractionDirector({
+  renderer,
+  sfx,
+  setEntityTarget,
+  chooseTargetForAgent,
+  onChatEvent: (ev) => {
+    if (!groupChat || !ev) return;
+    if (ev.kind === 'system') {
+      groupChat.postSystem(ev.text);
+    } else if (ev.kind === 'typing') {
+      groupChat.setTyping(ev.name, ev.durationMs);
+    } else if (ev.kind === 'message') {
+      groupChat.postAgentMessage(ev);
+    }
+  },
+});
+
+groupChat = new StudioGroupChat({
+  listEl: document.getElementById('gchat-list'),
+  typingEl: document.getElementById('gchat-typing'),
+  formEl: document.getElementById('gchat-form'),
+  inputEl: document.getElementById('gchat-input'),
+  tabChatBtn: document.getElementById('tab-group-chat'),
+  tabLogBtn: document.getElementById('tab-activity-log'),
+  chatPaneEl: document.getElementById('gchat-pane'),
+  logPaneEl: document.getElementById('feed-list'),
+  unreadBadgeEl: document.getElementById('chat-unread'),
+  channelLabelEl: document.getElementById('chat-channel-label'),
+  quickButtons: document.querySelectorAll('[data-chat-prompt]'),
+  getEntities: () => entities,
+  onSelectAgent: (id) => selectAgent(id),
+  onUserPromptActions: (action) => {
+    const nowSec = performance.now() / 1000;
+    if (!action) return;
+    if (action.type === 'huddle') {
+      interactions.triggerTeamHuddle(entities, nowSec, activeTab === 'office');
+    } else if (action.type === 'wave' && Array.isArray(action.agents)) {
+      for (const a of action.agents) {
+        a.waveUntil = nowSec + 1.3;
+        renderer.spawnParticle(a.x, a.y - 28, 'HEY!', '#ffcf70', 'spark');
+      }
+    } else if (action.type === 'cheer' && Array.isArray(action.agents)) {
+      for (const a of action.agents) {
+        a.waveUntil = nowSec + 1.6;
+        renderer.spawnParticle(a.x, a.y - 28, 'SHIP IT!', '#64e38c', 'spark');
+      }
+    } else if (action.type === 'note' && action.from) {
+      action.from.waveUntil = nowSec + 1.1;
+      if (action.to) {
+        renderer.spawnPacket(action.from, action.to, 'note', 'CHAT');
+      }
+    }
+  },
+  sfx,
+});
+groupChat.setProvider(activeProvider);
+
 function syncSnapshot(rawSnapshot) {
   latestRawSnapshot = rawSnapshot || { agents: [], activityLog: [], demoRunning: false, totalToolsExecuted: 0 };
   const snapshot = filterSnapshotForProvider(latestRawSnapshot);
@@ -351,11 +422,15 @@ function syncSnapshot(rawSnapshot) {
         actionCount: 0,
         loungeSpotIdx: Math.floor(Math.random() * ZONES.loungeSpots.length),
         wanderTimer: 6 + Math.random() * 8,
+        socialLock: false,
+        socialBubble: null,
+        waveUntil: 0,
       };
       entities.set(a.id, ent);
       setEntityTarget(ent, chooseTargetForAgent(ent));
       if (activeTab === 'office') sfx.chimeJoin();
       renderer.spawnParticle(ent.x - 10, ent.y - 24, '+JOIN', '#64e38c');
+      interactions.onAgentJoined(ent, entities, performance.now() / 1000);
     } else {
       const prevStatus = ent.status;
       const prevDetail = ent.detail;
@@ -363,6 +438,7 @@ function syncSnapshot(rawSnapshot) {
 
       if (prevStatus !== a.status || prevDetail !== a.detail) {
         ent.actionCount = (ent.actionCount || 0) + 1;
+        const nowSec = performance.now() / 1000;
         if (prevStatus !== a.status && activeTab === 'office') {
           if (a.status === 'done') {
             sfx.chimeDone();
@@ -377,13 +453,23 @@ function syncSnapshot(rawSnapshot) {
             sfx.softClick();
           }
         }
-        setEntityTarget(ent, chooseTargetForAgent(ent));
+        interactions.onAgentStatusChanged(ent, prevStatus, entities, nowSec, activeTab === 'office');
+        // Don't interrupt an active desk review / chat unless urgent or transitioning from idle into active desk work
+        const urgentChange = ['leaving', 'permission', 'error'].includes(a.status);
+        const wakingFromIdle = (prevStatus === 'idle' || prevStatus === 'done') && !['idle', 'done'].includes(a.status);
+        if (!ent.socialLock || urgentChange || wakingFromIdle) {
+          if (ent.socialLock && (urgentChange || wakingFromIdle)) {
+            interactions.endInteractionFor(ent.id, entities);
+          }
+          setEntityTarget(ent, chooseTargetForAgent(ent));
+        }
       }
     }
   }
 
   for (const id of [...entities.keys()]) {
     if (!incomingIds.has(id)) {
+      interactions.endInteractionFor(id, entities);
       entities.delete(id);
       deskAssignments.delete(id);
       if (selectedId === id) {
@@ -393,6 +479,7 @@ function syncSnapshot(rawSnapshot) {
     }
   }
 
+  interactions.handleServerCollabs(snapshot.recentCollabs, entities, performance.now() / 1000, activeTab === 'office');
   updateOfficeUI();
 }
 
@@ -492,6 +579,32 @@ function renderInspector() {
     <div class="insp-row"><span class="insp-key">Session</span><span>${escapeHtml(agent.source)} · ${uptimeStr}</span></div>
     <div class="insp-hist">${histHtml}</div>
   `;
+
+  if (entities.size >= 2) {
+    const actionsRow = document.createElement('div');
+    actionsRow.style.display = 'flex';
+    actionsRow.style.gap = '6px';
+    actionsRow.style.marginTop = '8px';
+
+    const btnPair = document.createElement('button');
+    btnPair.className = 'px-btn';
+    btnPair.textContent = 'PAIR UP';
+    btnPair.title = 'Send a teammate over to pair & review';
+    btnPair.addEventListener('click', () => {
+      interactions.triggerManualPair(agent.id, entities, performance.now() / 1000, activeTab === 'office');
+    });
+
+    const btnNote = document.createElement('button');
+    btnNote.className = 'px-btn';
+    btnNote.textContent = 'SEND NOTE';
+    btnNote.title = 'Toss a pixel note packet to a teammate';
+    btnNote.addEventListener('click', () => {
+      interactions.triggerManualNote(agent.id, entities, performance.now() / 1000, activeTab === 'office');
+    });
+
+    actionsRow.append(btnPair, btnNote);
+    inspectorBody.appendChild(actionsRow);
+  }
 }
 
 // ============================================================================
@@ -501,6 +614,27 @@ function renderInspector() {
 function updateAquariumUI(data) {
   aquaCoinsSide.innerHTML = `${pxIcon('coin')} ${data.coins}`;
   fishCountEl.textContent = `${data.fish.length}/24`;
+
+  // Update cleanliness meter, species collection counter, tool & LED light active states
+  const cleanPct = Math.round(data.cleanliness ?? 100);
+  if (aquaCleanVal) aquaCleanVal.textContent = `${cleanPct}%`;
+  if (aquaCleanBar) {
+    aquaCleanBar.style.width = `${cleanPct}%`;
+    aquaCleanBar.style.background = cleanPct < 50 ? '#ff7b7b' : cleanPct < 75 ? '#ffbe55' : '#5ce1e6';
+  }
+  const uniqueSpecies = new Set((data.fish || []).map((f) => f.species)).size;
+  if (aquaSpeciesVal) aquaSpeciesVal.textContent = `${uniqueSpecies}/${FISH_SPECIES.length} SPECIES`;
+
+  if (aquaToolGrid) {
+    aquaToolGrid.querySelectorAll('[data-tool]').forEach((btn) => {
+      btn.classList.toggle('on', btn.getAttribute('data-tool') === aquarium.tool);
+    });
+  }
+  if (aquaLightGrid) {
+    aquaLightGrid.querySelectorAll('[data-light]').forEach((btn) => {
+      btn.classList.toggle('on', btn.getAttribute('data-light') === (data.lighting || 'reef'));
+    });
+  }
 
   // Update decor toggle states
   decorGrid.querySelectorAll('[data-decor]').forEach((btn) => {
@@ -615,6 +749,34 @@ function renderFishInspector() {
   document.getElementById('btn-release-fish').addEventListener('click', () => {
     aquarium.releaseFish(f.id);
   });
+
+  // Safe DOM Breeding control (unlocked when you have 2+ Adult/Elder fish of same species!)
+  const breedRow = document.createElement('div');
+  breedRow.style.display = 'flex';
+  breedRow.style.justifyContent = 'space-between';
+  breedRow.style.alignItems = 'center';
+  breedRow.style.marginTop = '6px';
+  breedRow.style.gap = '6px';
+
+  const canBreed = aquarium.canBreedFish(f.id);
+  const btnBreed = document.createElement('button');
+  btnBreed.className = 'px-btn';
+  btnBreed.textContent = 'BREED EGG';
+  btnBreed.disabled = !canBreed;
+  btnBreed.title = canBreed
+    ? 'Spawn a baby egg of this species!'
+    : 'Needs 2+ Adult (55+ XP) fish of same species & Happy >= 70%';
+  btnBreed.addEventListener('click', () => {
+    aquarium.breedFish(f.id);
+  });
+
+  const breedHint = document.createElement('span');
+  breedHint.style.fontSize = '12px';
+  breedHint.style.color = canBreed ? '#7ef2ff' : '#8e86ad';
+  breedHint.textContent = canBreed ? 'Ready to hatch!' : 'Needs 2 Adults';
+
+  breedRow.append(btnBreed, breedHint);
+  fishInspectorBody.appendChild(breedRow);
 }
 
 function switchTab(tab) {
@@ -629,8 +791,12 @@ function switchTab(tab) {
   aquariumLegend.hidden = isOffice;
   btnDemo.hidden = !isOffice;
   btnSpawn.hidden = !isOffice;
+  if (btnHuddle) btnHuddle.hidden = !isOffice;
   if (btnBackOffice) btnBackOffice.hidden = isOffice;
   btnFeed.hidden = isOffice;
+  if (btnGoldenTreat) btnGoldenTreat.hidden = isOffice;
+  if (btnCleanTank) btnCleanTank.hidden = isOffice;
+  if (btnCollectCoins) btnCollectCoins.hidden = isOffice;
   emptyBanner.hidden = !isOffice || (latestSnapshot.agents || []).length > 0;
 
   if (!isOffice) {
@@ -644,6 +810,14 @@ function switchTab(tab) {
 }
 
 if (btnBackOffice) btnBackOffice.addEventListener('click', () => switchTab('office'));
+if (btnHuddle) {
+  btnHuddle.addEventListener('click', () => {
+    const ok = interactions.triggerTeamHuddle(entities, performance.now() / 1000, activeTab === 'office');
+    if (!ok) {
+      renderer.spawnParticle(256, 150, 'NEED 2+ AGENTS', '#ffbe55');
+    }
+  });
+}
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && activeTab === 'aquarium') {
     switchTab('office');
@@ -656,8 +830,21 @@ setProvider(activeProvider, false);
 decorGrid.querySelectorAll('[data-decor]').forEach((btn) => {
   btn.addEventListener('click', () => aquarium.toggleDecor(btn.getAttribute('data-decor')));
 });
+if (aquaToolGrid) {
+  aquaToolGrid.querySelectorAll('[data-tool]').forEach((btn) => {
+    btn.addEventListener('click', () => aquarium.setTool(btn.getAttribute('data-tool')));
+  });
+}
+if (aquaLightGrid) {
+  aquaLightGrid.querySelectorAll('[data-light]').forEach((btn) => {
+    btn.addEventListener('click', () => aquarium.setLighting(btn.getAttribute('data-light')));
+  });
+}
 btnAutofeed.addEventListener('click', () => aquarium.toggleAutoFeed());
 btnFeed.addEventListener('click', () => aquarium.feedAll());
+if (btnGoldenTreat) btnGoldenTreat.addEventListener('click', () => aquarium.dropGoldenTreat());
+if (btnCleanTank) btnCleanTank.addEventListener('click', () => aquarium.cleanTank());
+if (btnCollectCoins) btnCollectCoins.addEventListener('click', () => aquarium.collectAllCoins());
 btnCloseFishInspector.addEventListener('click', () => {
   aquarium.selectedFishId = null;
   fishInspector.hidden = true;
@@ -706,7 +893,7 @@ function tick(now) {
         ent.y += (dy / dist) * walkSpeed * dt;
         ent.walking = true;
       }
-    } else if (ent.status === 'idle') {
+    } else if (ent.status === 'idle' && !ent.socialLock) {
       ent.wanderTimer -= dt;
       if (ent.wanderTimer <= 0) {
         ent.wanderTimer = 9 + Math.random() * 10;
@@ -715,6 +902,10 @@ function tick(now) {
       }
     }
   }
+
+  // Update social interactions (waves, desk pair reviews, lounge banter, huddles, cat petting)
+  interactions.update(entities, cat, dt, t, activeTab === 'office');
+  if (groupChat) groupChat.tick(t);
 
   // Office Cat AI
   cat.timer -= dt;
@@ -746,6 +937,7 @@ function tick(now) {
       hoveredId,
       fishTankHovered,
       fishList: aquarium.data.fish || [],
+      socialLinks: interactions.getActiveLinks(entities),
       t,
       dt,
     });
@@ -780,8 +972,27 @@ canvas.addEventListener('mousemove', (e) => {
   } else {
     const { x, y } = aquarium.screenToWorld(e.clientX, e.clientY);
     const hit = aquarium.handleHover(x, y);
-    canvas.style.cursor = hit ? 'pointer' : 'crosshair';
+    canvas.style.cursor = hit
+      ? 'pointer'
+      : (aquarium.tool === 'play' || aquarium.tool === 'scrub')
+        ? 'none'
+        : 'crosshair';
   }
+});
+
+canvas.addEventListener('mousedown', (e) => {
+  if (activeTab !== 'aquarium') return;
+  const { x, y } = aquarium.screenToWorld(e.clientX, e.clientY);
+  aquarium.handlePointerDown(x, y);
+});
+
+window.addEventListener('mouseup', () => {
+  aquarium.handlePointerUp();
+});
+
+canvas.addEventListener('mouseleave', () => {
+  aquarium.pointer.inside = false;
+  aquarium.handlePointerUp();
 });
 
 canvas.addEventListener('click', (e) => {
