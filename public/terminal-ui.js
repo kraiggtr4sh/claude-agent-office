@@ -49,6 +49,19 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
     claude: { cwd: '', conversationId: null, running: false, binaryAvailable: true, events: [] },
   };
   const liveMsgNodes = new Map(); // `${provider}:${msgId}` -> DOM element
+  let busyNode = null;
+
+  function setBusyIndicator(show) {
+    if (busyNode && busyNode.parentNode) busyNode.parentNode.removeChild(busyNode);
+    busyNode = null;
+    if (show && mode === 'cli') {
+      busyNode = document.createElement('div');
+      busyNode.className = 'cli-status-line';
+      busyNode.textContent = `${provider} is working...`;
+      outputEl.appendChild(busyNode);
+      scrollBottom();
+    }
+  }
 
   const historyByMode = { cli: [], shell: [] };
   let historyIdx = -1;
@@ -164,10 +177,9 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
         for (const ev of st.events) appendCliEventNode(ev);
       }
       if (st.running) {
-        const busy = document.createElement('div');
-        busy.className = 'cli-status-line';
-        busy.textContent = `${provider} is working...`;
-        outputEl.appendChild(busy);
+        setBusyIndicator(true);
+      } else {
+        setBusyIndicator(false);
       }
     } else {
       for (const item of shellBacklog) {
@@ -211,7 +223,10 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
         if (m.cwd !== undefined) st.cwd = m.cwd;
         if (m.conversationId !== undefined) st.conversationId = m.conversationId;
         if (m.running !== undefined) st.running = Boolean(m.running);
-        if (mode === 'cli' && m.provider === provider) updateHeaderUI();
+        if (mode === 'cli' && m.provider === provider) {
+          updateHeaderUI();
+          setBusyIndicator(Boolean(st.running));
+        }
       } catch {}
     });
 
@@ -223,7 +238,9 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
         st.events.push(item);
         if (st.events.length > 200) st.events.shift();
         if (mode === 'cli' && item.provider === provider) {
+          if (busyNode && busyNode.parentNode) busyNode.parentNode.removeChild(busyNode);
           appendCliEventNode(item);
+          if (cliState[provider].running) setBusyIndicator(true);
         }
       } catch {}
     });
@@ -235,6 +252,7 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
         const key = `${p}:${msgId}`;
         let node = liveMsgNodes.get(key);
         if (!node) {
+          if (busyNode && busyNode.parentNode) busyNode.parentNode.removeChild(busyNode);
           const wrap = document.createElement('div');
           wrap.className = 'cli-entry';
           node = document.createElement('div');
@@ -261,7 +279,10 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
           st.events.push({ kind: 'assistant', msgId: d.msgId, text: liveNode.textContent, provider: d.provider });
           liveMsgNodes.delete(key);
         }
-        if (mode === 'cli' && d.provider === provider) updateHeaderUI();
+        if (mode === 'cli' && d.provider === provider) {
+          setBusyIndicator(false);
+          updateHeaderUI();
+        }
       } catch {}
     });
 

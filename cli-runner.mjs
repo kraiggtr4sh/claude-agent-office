@@ -50,6 +50,26 @@ function stripAnsi(str) {
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
 }
 
+function summarizeToolCall(toolName, params) {
+  const name = String(toolName || 'tool');
+  if (!params || typeof params !== 'object') return name;
+  const raw =
+    params.toolSummary ||
+    params.CommandLine ||
+    params.Path ||
+    params.AbsolutePath ||
+    params.TargetFile ||
+    params.query ||
+    params.Url ||
+    params.url ||
+    params.Role ||
+    '';
+  if (!raw) return name;
+  const clean = String(raw).trim().split('\n')[0];
+  const short = clean.length > 56 ? `${clean.slice(0, 56)}...` : clean;
+  return `${name}: ${short}`;
+}
+
 export class CliRunner {
   constructor() {
     this.clients = new Set();
@@ -229,11 +249,24 @@ export class CliRunner {
     const handleLine = (line) => {
       const trimmed = line.trim();
       if (!trimmed) return;
+      if (trimmed.startsWith('AGY_ERROR:')) {
+        try {
+          const errObj = JSON.parse(trimmed.slice('AGY_ERROR:'.length).trim());
+          if (errObj?.short_error) {
+            this.recordEvent(st, { kind: 'error', text: String(errObj.short_error) });
+            return;
+          }
+        } catch {}
+      }
+      if (trimmed.startsWith('[agy] ') || trimmed.startsWith('error: ')) {
+        this.recordEvent(st, { kind: 'status', text: stripAnsi(trimmed) });
+        return;
+      }
+
       let obj;
       try {
         obj = JSON.parse(trimmed);
       } catch {
-        // Non-JSON line fallback
         const clean = stripAnsi(trimmed);
         if (clean) {
           streamedAnyDelta = true;
@@ -257,17 +290,28 @@ export class CliRunner {
           if (su.conversation_id && !st.conversationId) {
             st.conversationId = String(su.conversation_id);
           }
-          if (su.text_delta) {
+          const deltaText = su.text_delta || su.delta || '';
+          if (deltaText) {
             streamedAnyDelta = true;
-            assistantBuf += su.text_delta;
-            this.broadcast('delta', { provider: key, msgId, delta: su.text_delta });
+            assistantBuf += deltaText;
+            this.broadcast('delta', { provider: key, msgId, delta: deltaText });
+          } else if (su.step_type === 'tool' || su.tool_name || su.tool_info) {
+            const tName = su.tool_name || su.tool_info?.name || 'tool';
+            const dedupeKey = `${su.step_index}:${tName}`;
+            if (!seenToolSteps.has(dedupeKey)) {
+              seenToolSteps.add(dedupeKey);
+              const label = summarizeToolCall(tName, su.tool_info?.parameters || su.tool_info?.args);
+              this.recordEvent(st, { kind: 'tool', text: label });
+            }
           } else if (
             su.step_type &&
-            !['user_input', 'agent_response', 'planner_thought', 'thinking'].includes(su.step_type) &&
-            !seenToolSteps.has(`${su.step_index}:${su.step_type}`)
+            !['user_input', 'agent_response', 'planner_thought', 'thinking'].includes(su.step_type)
           ) {
-            seenToolSteps.add(`${su.step_index}:${su.step_type}`);
-            this.recordEvent(st, { kind: 'tool', text: su.step_type });
+            const dedupeKey = `${su.step_index}:${su.step_type}`;
+            if (!seenToolSteps.has(dedupeKey)) {
+              seenToolSteps.add(dedupeKey);
+              this.recordEvent(st, { kind: 'tool', text: su.step_type });
+            }
           }
         } else if (obj.event === 'result' && obj.result) {
           const res = obj.result;
