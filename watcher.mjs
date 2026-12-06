@@ -157,6 +157,7 @@ export class TranscriptWatcher {
         if (hasToolResult) {
           this.onEvent({
             source: 'transcript',
+            provider: 'claude',
             kind: 'tool_done',
             sessionId,
             agentId,
@@ -169,6 +170,7 @@ export class TranscriptWatcher {
       }
       this.onEvent({
         source: 'transcript',
+        provider: 'claude',
         kind: 'user_prompt',
         sessionId,
         agentId,
@@ -189,6 +191,7 @@ export class TranscriptWatcher {
         const lastTool = toolUses[toolUses.length - 1];
         this.onEvent({
           source: 'transcript',
+          provider: 'claude',
           kind: 'tool_use',
           sessionId,
           agentId,
@@ -210,6 +213,7 @@ export class TranscriptWatcher {
       if (hasText && obj.message.stop_reason === 'end_turn') {
         this.onEvent({
           source: 'transcript',
+          provider: 'claude',
           kind: 'turn_done',
           sessionId,
           agentId,
@@ -221,6 +225,7 @@ export class TranscriptWatcher {
       } else if (hasThinking) {
         this.onEvent({
           source: 'transcript',
+          provider: 'claude',
           kind: 'thinking',
           sessionId,
           agentId,

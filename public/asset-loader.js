@@ -1,0 +1,166 @@
+// Pixel Art Sprite Asset Loader & Offscreen Tint Cache
+// Assets sourced from pablodelucca/pixel-agents (MIT License)
+
+const ASSET_MANIFEST = {
+  // 6 Animated 128x96 character sheets (3 directions x 8 frames @ 16x32)
+  char_0: './assets/characters/char_0.png',
+  char_1: './assets/characters/char_1.png',
+  char_2: './assets/characters/char_2.png',
+  char_3: './assets/characters/char_3.png',
+  char_4: './assets/characters/char_4.png',
+  char_5: './assets/characters/char_5.png',
+
+  // Animated office pets (96x96)
+  pet_cat: './assets/pets/gitcat/pet.png',
+  pet_claudio: './assets/pets/claudio/pet.png',
+
+  // Desks, tables & seating
+  desk_front: './assets/furniture/DESK/DESK_FRONT.png',
+  small_table: './assets/furniture/SMALL_TABLE/SMALL_TABLE_FRONT.png',
+  coffee_table: './assets/furniture/COFFEE_TABLE/COFFEE_TABLE.png',
+  chair_back: './assets/furniture/CUSHIONED_CHAIR/CUSHIONED_CHAIR_BACK.png',
+  chair_front: './assets/furniture/CUSHIONED_CHAIR/CUSHIONED_CHAIR_FRONT.png',
+  wood_chair_back: './assets/furniture/WOODEN_CHAIR/WOODEN_CHAIR_BACK.png',
+  sofa_front: './assets/furniture/SOFA/SOFA_FRONT.png',
+  bench_cushioned: './assets/furniture/CUSHIONED_BENCH/CUSHIONED_BENCH.png',
+  bench_wood: './assets/furniture/WOODEN_BENCH/WOODEN_BENCH.png',
+
+  // Electronics & desk props
+  pc_off: './assets/furniture/PC/PC_FRONT_OFF.png',
+  pc_on_1: './assets/furniture/PC/PC_FRONT_ON_1.png',
+  pc_on_2: './assets/furniture/PC/PC_FRONT_ON_2.png',
+  pc_on_3: './assets/furniture/PC/PC_FRONT_ON_3.png',
+  pc_back: './assets/furniture/PC/PC_BACK.png',
+  pc_side: './assets/furniture/PC/PC_SIDE.png',
+  coffee: './assets/furniture/COFFEE/COFFEE.png',
+  pot: './assets/furniture/POT/POT.png',
+  bin: './assets/furniture/BIN/BIN.png',
+
+  // Shelves, walls & decor
+  bookshelf: './assets/furniture/BOOKSHELF/BOOKSHELF.png',
+  double_bookshelf: './assets/furniture/DOUBLE_BOOKSHELF/DOUBLE_BOOKSHELF.png',
+  whiteboard: './assets/furniture/WHITEBOARD/WHITEBOARD.png',
+  painting_large: './assets/furniture/LARGE_PAINTING/LARGE_PAINTING.png',
+  painting_small_1: './assets/furniture/SMALL_PAINTING/SMALL_PAINTING.png',
+  painting_small_2: './assets/furniture/SMALL_PAINTING_2/SMALL_PAINTING_2.png',
+  clock: './assets/furniture/CLOCK/CLOCK.png',
+  plant_1: './assets/furniture/PLANT/PLANT.png',
+  plant_2: './assets/furniture/PLANT_2/PLANT_2.png',
+  plant_large: './assets/furniture/LARGE_PLANT/LARGE_PLANT.png',
+  plant_hanging: './assets/furniture/HANGING_PLANT/HANGING_PLANT.png',
+  cactus: './assets/furniture/CACTUS/CACTUS.png',
+
+  // Floor tiles (16x16 grayscale/patterned pixel textures)
+  floor_0: './assets/floors/floor_0.png',
+  floor_1: './assets/floors/floor_1.png',
+  floor_2: './assets/floors/floor_2.png',
+  floor_3: './assets/floors/floor_3.png',
+  floor_4: './assets/floors/floor_4.png',
+  floor_5: './assets/floors/floor_5.png',
+  floor_6: './assets/floors/floor_6.png',
+  floor_7: './assets/floors/floor_7.png',
+  floor_8: './assets/floors/floor_8.png',
+
+  // 16-bit Pixel Art Aquarium Creatures & Decor
+  aq_clownfish: './assets/aquarium/clownfish.png?v=3',
+  aq_neon_tetra: './assets/aquarium/neon_tetra.png?v=3',
+  aq_goldfish: './assets/aquarium/goldfish.png?v=3',
+  aq_pufferfish: './assets/aquarium/pufferfish.png?v=3',
+  aq_pufferfish_puffed: './assets/aquarium/pufferfish_puffed.png?v=3',
+  aq_betta: './assets/aquarium/betta.png?v=3',
+  aq_turtle: './assets/aquarium/turtle.png?v=3',
+  aq_jellyfish: './assets/aquarium/jellyfish.png?v=3',
+  aq_clawd_crab: './assets/aquarium/clawd_crab.png?v=3',
+  aq_crayfish: './assets/aquarium/crayfish.png',
+  aq_angelfish: './assets/aquarium/angelfish.png',
+  aq_seahorse: './assets/aquarium/seahorse.png',
+  aq_koi: './assets/aquarium/koi.png',
+  aq_shrimp: './assets/aquarium/shrimp.png',
+  aq_axolotl: './assets/aquarium/axolotl.png',
+  aq_chest_closed: './assets/aquarium/chest_closed.png',
+  aq_chest_open: './assets/aquarium/chest_open.png',
+  aq_coral_reef: './assets/aquarium/coral_reef.png',
+  aq_sea_anemone: './assets/aquarium/sea_anemone.png',
+  aq_crab_statue: './assets/aquarium/crab_statue.png',
+  aq_bubbler_rock: './assets/aquarium/bubbler_rock.png',
+  aq_kelp_tall: './assets/aquarium/kelp_tall.png',
+  aq_seagrass_med: './assets/aquarium/seagrass_med.png',
+  aq_seagrass_short: './assets/aquarium/seagrass_short.png',
+  aq_agy_statue: './assets/aquarium/agy_statue.png',
+  aq_agy_mascot: './assets/aquarium/agy_mascot.png',
+};
+
+const loadedImages = new Map();
+const tintedCache = new Map();
+
+for (const [key, src] of Object.entries(ASSET_MANIFEST)) {
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    loadedImages.set(key, img);
+  };
+  img.src = src;
+}
+
+export function getAsset(key) {
+  return loadedImages.get(key) || null;
+}
+
+/**
+ * Returns an offscreen canvas with a crisp pixel-art sprite tinted softly by color/alpha.
+ * Preserves dark outlines and highlights while harmonizing furniture/floors with each wing.
+ */
+export function getTintedAsset(key, tintColor, alpha = 0.35, mode = 'source-atop') {
+  const img = loadedImages.get(key);
+  if (!img) return null;
+  if (!tintColor || alpha <= 0) return img;
+
+  const cacheKey = `${key}|${tintColor}|${alpha}|${mode}`;
+  let cached = tintedCache.get(cacheKey);
+  if (cached) return cached;
+
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth || img.width;
+  c.height = img.naturalHeight || img.height;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.drawImage(img, 0, 0);
+
+  g.globalCompositeOperation = mode;
+  g.globalAlpha = alpha;
+  g.fillStyle = tintColor;
+  g.fillRect(0, 0, c.width, c.height);
+
+  tintedCache.set(cacheKey, c);
+  return c;
+}
+
+/**
+ * Generates a colored 16x16 floor tile canvas by multiplying/blending a pixel floor texture
+ * onto a base color so every room gets authentic pixel-art wood/stone/carpet grain.
+ */
+export function getFloorTile(floorKey, baseColor, textureAlpha = 0.28) {
+  const img = loadedImages.get(floorKey);
+  if (!img) return null;
+
+  const cacheKey = `floor|${floorKey}|${baseColor}|${textureAlpha}`;
+  let cached = tintedCache.get(cacheKey);
+  if (cached) return cached;
+
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = baseColor;
+  g.fillRect(0, 0, 16, 16);
+  g.globalAlpha = textureAlpha;
+  g.globalCompositeOperation = 'multiply';
+  g.drawImage(img, 0, 0, 16, 16);
+  g.globalAlpha = textureAlpha * 0.45;
+  g.globalCompositeOperation = 'screen';
+  g.drawImage(img, 0, 0, 16, 16);
+
+  tintedCache.set(cacheKey, c);
+  return c;
+}

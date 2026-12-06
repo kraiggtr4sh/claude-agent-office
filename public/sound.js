@@ -68,6 +68,16 @@ class SoundEngine {
   softClick() {
     this.playNote(320 + Math.random() * 140, 0.025, 'square', 0.018, 0);
   }
+
+  bloop() {
+    this.playNote(380, 0.05, 'sine', 0.05, 0);
+    this.playNote(560, 0.07, 'sine', 0.05, 0.045);
+  }
+
+  coin() {
+    this.playNote(987.77, 0.05, 'square', 0.035, 0);
+    this.playNote(1318.5, 0.11, 'square', 0.035, 0.055);
+  }
 }
 
 export const sfx = new SoundEngine();

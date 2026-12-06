@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <!-- Dark retro pixel badge background -->
+  <rect x="0" y="0" width="16" height="16" fill="#171324" />
+  <rect x="1" y="1" width="14" height="14" fill="#231f36" />
+  <rect x="1" y="1" width="14" height="1" fill="#3a3357" />
+
+  <!-- Clawd (Claude Crab) Pixel Mascot -->
+  <!-- Dark outline shadow -->
+  <rect x="2" y="3" width="12" height="8" fill="#120e1c" />
+  <rect x="1" y="5" width="14" height="4" fill="#120e1c" />
+  <!-- Main coral-terracotta body -->
+  <rect x="3" y="4" width="10" height="6" fill="#d97757" />
+  <!-- Top highlight -->
+  <rect x="3" y="4" width="10" height="1" fill="#f09373" />
+  <!-- Bottom body shade -->
+  <rect x="3" y="9" width="10" height="1" fill="#b5583a" />
+  <!-- Iconic outstretched side claw arms -->
+  <rect x="1" y="6" width="2" height="2" fill="#d97757" />
+  <rect x="1" y="6" width="2" height="1" fill="#f09373" />
+  <rect x="13" y="6" width="2" height="2" fill="#d97757" />
+  <rect x="13" y="6" width="2" height="1" fill="#f09373" />
+  <!-- Classic dark vertical pixel eyes -->
+  <rect x="5" y="6" width="1" height="2" fill="#171324" />
+  <rect x="10" y="6" width="1" height="2" fill="#171324" />
+  <!-- 4 stubby pixel crab legs -->
+  <rect x="3" y="10" width="2" height="3" fill="#120e1c" />
+  <rect x="5" y="10" width="2" height="3" fill="#120e1c" />
+  <rect x="9" y="10" width="2" height="3" fill="#120e1c" />
+  <rect x="11" y="10" width="2" height="3" fill="#120e1c" />
+  <rect x="3" y="10" width="1" height="2" fill="#d97757" />
+  <rect x="5" y="10" width="1" height="2" fill="#d97757" />
+  <rect x="10" y="10" width="1" height="2" fill="#d97757" />
+  <rect x="12" y="10" width="1" height="2" fill="#d97757" />
+</svg>

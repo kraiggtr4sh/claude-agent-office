@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <!-- Dark retro pixel badge background -->
+  <rect x="0" y="0" width="16" height="16" fill="#0f1526" />
+  <rect x="1" y="1" width="14" height="14" fill="#18223d" />
+  <rect x="1" y="1" width="14" height="1" fill="#2d4475" />
+
+  <!-- Antigravity (AGY) Pixel Spark/Orbit Emblem -->
+  <!-- Subtle orbit dots -->
+  <rect x="2" y="3" width="1" height="1" fill="#6ea8ff" />
+  <rect x="13" y="12" width="1" height="1" fill="#6ea8ff" />
+  <rect x="12" y="2" width="1" height="1" fill="#b388ff" />
+
+  <!-- Dark outline behind 4-point star -->
+  <rect x="7" y="1" width="2" height="14" fill="#0a0e1a" />
+  <rect x="1" y="7" width="14" height="2" fill="#0a0e1a" />
+  <rect x="5" y="5" width="6" height="6" fill="#0a0e1a" />
+
+  <!-- Outer electric blue-indigo rays -->
+  <rect x="7" y="2" width="2" height="12" fill="#4f8cff" />
+  <rect x="2" y="7" width="12" height="2" fill="#4f8cff" />
+  <rect x="6" y="4" width="4" height="8" fill="#5ce1e6" />
+  <rect x="4" y="6" width="8" height="4" fill="#5ce1e6" />
+
+  <!-- Bright cyan-white antigravity core -->
+  <rect x="6" y="6" width="4" height="4" fill="#a8f9ff" />
+  <rect x="7" y="7" width="2" height="2" fill="#ffffff" />
+  <rect x="7" y="3" width="2" height="2" fill="#a8f9ff" />
+  <rect x="3" y="7" width="2" height="2" fill="#a8f9ff" />
+</svg>

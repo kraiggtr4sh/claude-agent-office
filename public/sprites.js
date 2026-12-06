@@ -1,5 +1,8 @@
-// Hand-crafted Indie 2D Pixel Art Characters & Role-Themed Furniture Sprites
-// All coordinates are snapped to integers for razor-sharp pixel art.
+// Pixel Art Characters & Role-Themed Furniture Sprites
+// Powered by MIT-licensed 2D pixel game sprites from pablodelucca/pixel-agents
+// with seamless fallback while images load. All coordinates are snapped to integers.
+
+import { getAsset, getTintedAsset } from './asset-loader.js';
 
 export const CHARACTER_STYLES = [
   {
@@ -70,12 +73,70 @@ export function drawCharacter(ctx, cx, footY, opts) {
     walking = false,
     seated = false,
     typing = false,
+    reading = false,
     coffee = false,
     waving = false,
     selected = false,
     hovered = false,
     t = 0,
   } = opts;
+
+  const sheet = getAsset(`char_${Math.abs(styleIndex) % 6}`);
+  if (sheet) {
+    const sxBase = Math.round(cx - 8);
+    if (selected || hovered) {
+      ctx.fillStyle = selected ? 'rgba(255, 190, 85, 0.35)' : 'rgba(92, 225, 230, 0.25)';
+      ctx.fillRect(sxBase - 1, Math.round(footY - 3), 18, 5);
+      ctx.fillStyle = selected ? '#ffbe55' : '#5ce1e6';
+      ctx.fillRect(sxBase, Math.round(footY - 4), 16, 1);
+      ctx.fillRect(sxBase, Math.round(footY + 2), 16, 1);
+      ctx.fillRect(sxBase - 1, Math.round(footY - 3), 1, 5);
+      ctx.fillRect(sxBase + 16, Math.round(footY - 3), 1, 5);
+    }
+
+    // Soft pixel ground shadow
+    px(ctx, sxBase + 2, footY - 2, 12, 3, 'rgba(10, 8, 18, 0.42)');
+
+    // 128x96 sheet: 3 rows (0=down, 1=up, 2=right; flip for left) x 8 cols (16x32 each)
+    // cols: 0-2 walk, 3-4 type, 5-6 read, 7 seated idle
+    const row = facing === 'up' ? 1 : (facing === 'right' || facing === 'left') ? 2 : 0;
+    const flipX = facing === 'left';
+
+    let col = 1; // standing idle
+    if (walking) {
+      const cycle = [0, 1, 2, 1];
+      col = cycle[Math.floor(t * 9) % 4];
+    } else if (reading) {
+      col = 5 + (Math.floor(t * 2.4) % 2);
+    } else if (typing) {
+      col = 3 + (Math.floor(t * 7.5) % 2);
+    } else if (seated) {
+      col = 7;
+    }
+
+    const waveHop = waving ? (Math.floor(t * 7) % 2 === 0 ? -2 : 0) : 0;
+    const drawY = Math.round(footY - 30 + (seated ? 3 : 0) + waveHop);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    if (flipX) {
+      ctx.translate(Math.round(cx), 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(sheet, col * 16, row * 32, 16, 32, -8, drawY, 16, 32);
+    } else {
+      ctx.drawImage(sheet, col * 16, row * 32, 16, 32, sxBase, drawY, 16, 32);
+    }
+    ctx.restore();
+
+    if (coffee && !walking) {
+      const mx = sxBase + 13;
+      const my = drawY + 18;
+      px(ctx, mx, my, 3, 3, '#f7f3eb');
+      px(ctx, mx + 1, my, 1, 1, '#5c3824');
+      if (Math.floor(t * 4) % 2 === 0) px(ctx, mx + 1, my - 2, 1, 1, 'rgba(255,255,255,0.65)');
+    }
+    return;
+  }
 
   const st = CHARACTER_STYLES[styleIndex % CHARACTER_STYLES.length];
   const x = Math.round(cx - 8);
@@ -195,7 +256,29 @@ export function drawCharacter(ctx, cx, footY, opts) {
   }
 }
 
-export function drawOfficeCat(ctx, cx, cy, state, t) {
+export function drawOfficeCat(ctx, cx, cy, state, t, dir = 'right') {
+  const petSheet = getAsset('pet_cat');
+  if (petSheet) {
+    px(ctx, cx - 6, cy - 1, 12, 3, 'rgba(10, 8, 18, 0.35)');
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    if (state === 'sleep') {
+      const col = 3 + (Math.floor(t * 2.2) % 3);
+      ctx.drawImage(petSheet, col * 16, 0, 16, 32, Math.round(cx - 8), Math.round(cy - 27), 16, 32);
+    } else {
+      const col = Math.floor(t * 6) % 3;
+      if (dir === 'left') {
+        ctx.translate(Math.round(cx), 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(petSheet, col * 32, 64, 32, 32, -16, Math.round(cy - 28), 32, 32);
+      } else {
+        ctx.drawImage(petSheet, col * 32, 64, 32, 32, Math.round(cx - 16), Math.round(cy - 28), 32, 32);
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
   const x = Math.round(cx - 6);
   const y = Math.round(cy - 5);
   px(ctx, x + 1, y + 6, 10, 3, 'rgba(10, 8, 18, 0.35)');
@@ -283,7 +366,30 @@ function drawMonitor(ctx, x, y, w, h, mode, t, idx = 0) {
   }
 }
 
+function drawPcSprite(ctx, x, y, screenMode, t, idx = 0) {
+  const isOn = screenMode && screenMode !== 'off';
+  const frameKey = isOn ? `pc_on_${1 + (Math.floor(t * 3.5 + idx) % 3)}` : 'pc_off';
+  const sprite = getAsset(frameKey);
+  if (!sprite) return false;
+  ctx.drawImage(sprite, Math.round(x), Math.round(y));
+  // Subtle status tint over monitor screen glass when active in non-green modes
+  if (isOn && screenMode === 'error' && Math.floor(t * 5) % 2 === 0) {
+    px(ctx, x + 4, y + 6, 8, 4, 'rgba(255, 70, 80, 0.72)');
+  } else if (isOn && screenMode === 'terminal') {
+    px(ctx, x + 4, y + 6, 8, 4, 'rgba(255, 180, 60, 0.35)');
+  } else if (isOn && (screenMode === 'reading' || screenMode === 'browsing')) {
+    px(ctx, x + 4, y + 6, 8, 4, 'rgba(92, 225, 230, 0.32)');
+  }
+  return true;
+}
+
 export function drawChair(ctx, cx, cy, accent = '#3b425c') {
+  const chairImg = getTintedAsset('chair_back', accent, 0.32);
+  if (chairImg) {
+    px(ctx, cx - 5, cy + 3, 10, 3, 'rgba(8,6,16,0.35)');
+    ctx.drawImage(chairImg, Math.round(cx - 8), Math.round(cy - 8));
+    return;
+  }
   const x = Math.round(cx - 6);
   const y = Math.round(cy - 6);
   px(ctx, x + 2, y + 8, 8, 3, 'rgba(8,6,16,0.35)');
@@ -297,7 +403,27 @@ export function drawChair(ctx, cx, cy, accent = '#3b425c') {
 // WING 1: ARCHITECT / LEAD SUITE FURNITURE
 // ============================================================================
 
+function drawWarmDeskLamp(ctx, x, y, t) {
+  // Tiny cozy brass indie desk lamp with warm glowing shade
+  px(ctx, x + 1, y + 6, 4, 2, '#5c3c24');
+  px(ctx, x + 2, y + 3, 2, 3, '#d9a441');
+  px(ctx, x, y + 1, 6, 3, OUT);
+  px(ctx, x + 1, y + 2, 4, 2, '#ffbd59');
+  px(ctx, x + 2, y + 2, 2, 1, Math.sin(t * 2.5 + x) > -0.5 ? '#fff3cc' : '#ffdf80');
+}
+
 export function drawExecutiveDesk(ctx, x, y, screenMode, t) {
+  const deskImg = getTintedAsset('desk_front', '#4a2010', 0.34);
+  if (deskImg) {
+    px(ctx, x + 2, y + 27, 44, 5, 'rgba(18,10,10,0.38)');
+    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
+    drawPcSprite(ctx, x + 6, y - 5, screenMode || 'planning', t, 0);
+    drawPcSprite(ctx, x + 24, y - 5, screenMode, t, 1);
+    const coffeeImg = getAsset('coffee');
+    if (coffeeImg) ctx.drawImage(coffeeImg, Math.round(x + 34), Math.round(y + 7));
+    drawWarmDeskLamp(ctx, x + 39, y + 7, t);
+    return;
+  }
   px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.42)');
   px(ctx, x + 3, y + 22, 5, 8, '#331e14');
   px(ctx, x + 40, y + 22, 5, 8, '#331e14');
@@ -324,6 +450,23 @@ export function drawExecutiveDesk(ctx, x, y, screenMode, t) {
 }
 
 export function drawBlueprintTable(ctx, x, y) {
+  const deskImg = getTintedAsset('desk_front', '#e8cfa6', 0.22);
+  if (deskImg) {
+    px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.35)');
+    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
+    // Crisp architectural blueprint sheet resting on top of the wooden drafting desk
+    px(ctx, x + 5, y + 12, 26, 11, '#1d56a8');
+    px(ctx, x + 6, y + 13, 24, 9, '#286fd1');
+    px(ctx, x + 8, y + 14, 10, 1, '#d9edff');
+    px(ctx, x + 8, y + 14, 1, 6, '#d9edff');
+    px(ctx, x + 18, y + 14, 1, 6, '#d9edff');
+    px(ctx, x + 8, y + 19, 11, 1, '#d9edff');
+    px(ctx, x + 21, y + 15, 7, 5, '#d9edff');
+    px(ctx, x + 22, y + 16, 5, 3, '#286fd1');
+    px(ctx, x + 34, y + 13, 8, 3, '#e3f1ff');
+    px(ctx, x + 34, y + 18, 9, 2, '#ffbe55');
+    return;
+  }
   // 48x32 drafting table covered in cyan architectural blueprints!
   px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.38)');
   px(ctx, x + 4, y + 22, 3, 8, '#4a3525');
@@ -348,6 +491,14 @@ export function drawBlueprintTable(ctx, x, y) {
 }
 
 export function drawWhiteboard(ctx, x, y, t) {
+  const wb = getAsset('whiteboard');
+  const paint = getAsset('painting_small_1');
+  if (wb) {
+    ctx.drawImage(wb, Math.round(x + 4), Math.round(y + 1));
+    if (paint) ctx.drawImage(paint, Math.round(x + 38), Math.round(y + 1));
+    ctx.drawImage(wb, Math.round(x + 52), Math.round(y + 1));
+    return;
+  }
   px(ctx, x, y + 2, 80, 26, OUT);
   px(ctx, x + 1, y + 3, 78, 24, '#8b96a8');
   px(ctx, x + 3, y + 5, 74, 20, '#eef2f5');
@@ -373,6 +524,15 @@ export function drawWhiteboard(ctx, x, y, t) {
 // ============================================================================
 
 export function drawCorkboard(ctx, x, y) {
+  const bigPaint = getAsset('painting_large');
+  const smPaint = getAsset('painting_small_2');
+  const wb = getAsset('whiteboard');
+  if (bigPaint && wb) {
+    ctx.drawImage(bigPaint, Math.round(x + 2), Math.round(y + 1));
+    if (smPaint) ctx.drawImage(smPaint, Math.round(x + 34), Math.round(y + 1));
+    ctx.drawImage(wb, Math.round(x + 48), Math.round(y + 1));
+    return;
+  }
   // 80x26 detective/codebase clue pinboard with red yarn!
   px(ctx, x, y + 2, 80, 26, OUT);
   px(ctx, x + 1, y + 3, 78, 24, '#7d4d2c'); // wood frame
@@ -395,6 +555,15 @@ export function drawCorkboard(ctx, x, y) {
 }
 
 export function drawResearchDesk(ctx, x, y, screenMode, t) {
+  const deskImg = getAsset('desk_front');
+  if (deskImg) {
+    px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.36)');
+    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
+    drawPcSprite(ctx, x + 16, y - 5, screenMode || 'reading', t, 0);
+    const coffeeImg = getAsset('coffee');
+    if (coffeeImg) ctx.drawImage(coffeeImg, Math.round(x + 2), Math.round(y + 7));
+    return;
+  }
   px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.38)');
   px(ctx, x + 3, y + 22, 4, 8, '#4a3525');
   px(ctx, x + 41, y + 22, 4, 8, '#4a3525');
@@ -420,6 +589,11 @@ export function drawResearchDesk(ctx, x, y, screenMode, t) {
 }
 
 export function drawBookshelf(ctx, x, y) {
+  const shelfImg = getAsset('double_bookshelf');
+  if (shelfImg) {
+    ctx.drawImage(shelfImg, Math.round(x), Math.round(y));
+    return;
+  }
   px(ctx, x, y, 32, 30, OUT);
   px(ctx, x + 1, y + 1, 30, 28, '#6e4328');
   px(ctx, x + 2, y + 2, 28, 26, '#422716');
@@ -477,6 +651,15 @@ export function drawTelemetryWall(ctx, x, y, active, t) {
 }
 
 export function drawOpsConsole(ctx, x, y, screenMode, t) {
+  const deskImg = getTintedAsset('desk_front', '#1c2438', 0.56);
+  if (deskImg) {
+    px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.42)');
+    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
+    drawPcSprite(ctx, x + 1, y - 5, screenMode || 'terminal', t, 0);
+    drawPcSprite(ctx, x + 16, y - 5, screenMode || 'terminal', t, 1);
+    drawPcSprite(ctx, x + 31, y - 5, screenMode || 'terminal', t, 2);
+    return;
+  }
   // Industrial charcoal metal command console with triple terminal screens
   px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.45)');
   px(ctx, x + 3, y + 22, 4, 8, '#1b202e');
@@ -537,6 +720,20 @@ export function drawUpsRack(ctx, x, y, t) {
 // ============================================================================
 
 export function drawCodingDesk(ctx, x, y, screenMode, t) {
+  const deskImg = getTintedAsset('desk_front', '#472b24', 0.40);
+  if (deskImg) {
+    px(ctx, x + 2, y + 27, 44, 5, 'rgba(18,10,12,0.40)');
+    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
+    // Warm cozy studio under-desk amber strip
+    const warmLed = Math.floor(t * 1.5 + x) % 2 === 0 ? '#ffbd59' : '#f29c6b';
+    px(ctx, x + 3, y + 25, 42, 1, warmLed);
+    drawPcSprite(ctx, x + 7, y - 5, screenMode || 'coding', t, 0);
+    drawPcSprite(ctx, x + 24, y - 5, screenMode || 'coding', t, 1);
+    const coffeeImg = getAsset('coffee');
+    if (coffeeImg) ctx.drawImage(coffeeImg, Math.round(x + 34), Math.round(y + 7));
+    drawWarmDeskLamp(ctx, x + 2, y + 7, t);
+    return;
+  }
   // Sleek dark indie dev desk with glowing RGB strip + ultrawide code screens!
   px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.42)');
   px(ctx, x + 3, y + 22, 4, 8, '#1b1a29');
@@ -600,6 +797,14 @@ export function drawNeonSign(ctx, x, y, t) {
 // ============================================================================
 
 export function drawQaBench(ctx, x, y, screenMode, t) {
+  const deskImg = getTintedAsset('desk_front', '#d5e4f5', 0.42);
+  if (deskImg) {
+    px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.36)');
+    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
+    drawPcSprite(ctx, x + 7, y - 5, screenMode === 'error' ? 'error' : (screenMode || 'coding'), t, 0);
+    drawPcSprite(ctx, x + 24, y - 5, screenMode === 'error' ? 'error' : (screenMode || 'reading'), t, 1);
+    return;
+  }
   // Crisp white/steel QA testing lab bench with Pass/Fail monitors
   px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.38)');
   px(ctx, x + 3, y + 22, 4, 8, '#465266');
@@ -659,6 +864,26 @@ export function drawBugBoard(ctx, x, y) {
 // ============================================================================
 
 export function drawCoffeeBar(ctx, x, y, t) {
+  const deskImg = getAsset('desk_front');
+  const smTable = getAsset('small_table');
+  const coffeeImg = getAsset('coffee');
+  const potImg = getAsset('pot');
+  if (deskImg) {
+    px(ctx, x + 1, y + 28, 62, 4, 'rgba(8,6,16,0.38)');
+    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
+    if (smTable) {
+      ctx.drawImage(smTable, 16, 0, 16, 32, Math.round(x + 48), Math.round(y), 16, 32);
+    }
+    if (coffeeImg) {
+      ctx.drawImage(coffeeImg, Math.round(x + 8), Math.round(y + 4));
+      ctx.drawImage(coffeeImg, Math.round(x + 26), Math.round(y + 6));
+    }
+    if (potImg) ctx.drawImage(potImg, Math.round(x + 44), Math.round(y + 6));
+    const steamOff = Math.floor(t * 4) % 3;
+    px(ctx, x + 18, y + 1 - steamOff, 1, 2, 'rgba(255,255,255,0.55)');
+    px(ctx, x + 20, y - ((steamOff + 1) % 3), 1, 2, 'rgba(255,255,255,0.45)');
+    return;
+  }
   px(ctx, x + 1, y + 28, 62, 4, 'rgba(8,6,16,0.4)');
   px(ctx, x + 1, y + 8, 62, 21, OUT);
   px(ctx, x + 2, y + 9, 60, 12, '#b87d4b');
@@ -683,6 +908,14 @@ export function drawCoffeeBar(ctx, x, y, t) {
 }
 
 export function drawSofa(ctx, x, y) {
+  const sofaImg = getAsset('sofa_front');
+  const benchImg = getAsset('bench_cushioned');
+  if (sofaImg) {
+    px(ctx, x + 2, y + 24, 44, 5, 'rgba(8,6,16,0.34)');
+    ctx.drawImage(sofaImg, Math.round(x), Math.round(y + 10));
+    if (benchImg) ctx.drawImage(benchImg, Math.round(x + 32), Math.round(y + 10));
+    return;
+  }
   px(ctx, x + 2, y + 26, 44, 5, 'rgba(8,6,16,0.38)');
   px(ctx, x + 1, y + 6, 46, 21, OUT);
   px(ctx, x + 2, y + 7, 44, 9, '#2b6f75');
@@ -713,6 +946,14 @@ export function drawArcade(ctx, x, y, t) {
 }
 
 export function drawPlant(ctx, x, y, t) {
+  const variants = ['plant_1', 'plant_2', 'cactus'];
+  const key = variants[Math.abs(Math.round(x / 16) + Math.round(y / 16)) % variants.length];
+  const plantImg = getAsset(key);
+  if (plantImg) {
+    px(ctx, x + 3, y + 28, 10, 3, 'rgba(8,6,16,0.32)');
+    ctx.drawImage(plantImg, Math.round(x), Math.round(y));
+    return;
+  }
   px(ctx, x + 3, y + 27, 10, 3, 'rgba(8,6,16,0.35)');
   px(ctx, x + 4, y + 20, 8, 8, OUT);
   px(ctx, x + 5, y + 21, 6, 6, '#c7643c');
@@ -724,4 +965,189 @@ export function drawPlant(ctx, x, y, t) {
   px(ctx, x + 5 + sway, y + 7, 6, 5, '#59cc78');
   px(ctx, x + 3, y + 16, 4, 3, '#226639');
   px(ctx, x + 10, y + 15, 4, 3, '#226639');
+}
+
+// ============================================================================
+// CLAUDE CRAB (CLAWD) HQ LOGO EMBLEM & MINI PLUSHIE
+// ============================================================================
+
+export function drawClawdLogoPlaque(ctx, x, y, t) {
+  // 22x20 brass-framed pixel-art Clawd HQ wall emblem
+  px(ctx, x, y, 22, 20, OUT);
+  px(ctx, x + 1, y + 1, 20, 18, '#d9a441'); // gold/brass pixel frame
+  px(ctx, x + 2, y + 2, 18, 16, '#1f1b30'); // dark slate backdrop
+  px(ctx, x + 2, y + 2, 18, 1, '#362f52');
+
+  const bob = Math.sin(t * 2.4) > 0.75 ? -1 : 0;
+  const cx = x + 4;
+  const cy = y + 5 + bob;
+
+  // Outline & body
+  px(ctx, cx + 1, cy, 12, 7, OUT);
+  px(ctx, cx + 2, cy + 1, 10, 5, '#d97757');
+  px(ctx, cx + 2, cy + 1, 10, 1, '#f09373'); // top highlight
+  px(ctx, cx + 2, cy + 5, 10, 1, '#b5583a'); // bottom shade
+  // Side claw arms
+  px(ctx, cx, cy + 2, 2, 3, OUT);
+  px(ctx, cx, cy + 3, 2, 1, '#d97757');
+  px(ctx, cx + 12, cy + 2, 2, 3, OUT);
+  px(ctx, cx + 12, cy + 3, 2, 1, '#d97757');
+
+  // Blinking pixel eyes!
+  const blink = Math.floor(t * 2) % 9 === 0 && (t % 0.5) < 0.14;
+  if (!blink) {
+    px(ctx, cx + 4, cy + 2, 1, 2, '#171324');
+    px(ctx, cx + 9, cy + 2, 1, 2, '#171324');
+  } else {
+    px(ctx, cx + 4, cy + 3, 1, 1, '#171324');
+    px(ctx, cx + 9, cy + 3, 1, 1, '#171324');
+  }
+
+  // 4 stubby crab legs
+  px(ctx, cx + 2, cy + 6, 1, 2, '#d97757');
+  px(ctx, cx + 4, cy + 6, 1, 2, '#d97757');
+  px(ctx, cx + 9, cy + 6, 1, 2, '#d97757');
+  px(ctx, cx + 11, cy + 6, 1, 2, '#d97757');
+}
+
+export function drawClawdMatEmblem(ctx, cx, cy) {
+  // Subtle coral Clawd crab icon woven onto the Entrance Foyer welcome mat
+  const x = Math.round(cx - 5);
+  const y = Math.round(cy - 3);
+  px(ctx, x + 1, y, 8, 4, '#d97757');
+  px(ctx, x, y + 1, 1, 2, '#d97757');
+  px(ctx, x + 9, y + 1, 1, 2, '#d97757');
+  px(ctx, x + 3, y + 1, 1, 2, '#3b2b20');
+  px(ctx, x + 6, y + 1, 1, 2, '#3b2b20');
+  px(ctx, x + 1, y + 4, 1, 1, '#d97757');
+  px(ctx, x + 3, y + 4, 1, 1, '#d97757');
+  px(ctx, x + 6, y + 4, 1, 1, '#d97757');
+  px(ctx, x + 8, y + 4, 1, 1, '#d97757');
+}
+
+// ============================================================================
+// ANTIGRAVITY (AGY) HQ LOGO EMBLEM & WELCOME MAT ICON
+// ============================================================================
+
+export function drawAgyLogoPlaque(ctx, x, y, t) {
+  // 22x20 sleek titanium-cyan framed pixel-art AGY HQ wall emblem
+  px(ctx, x, y, 22, 20, OUT);
+  px(ctx, x + 1, y + 1, 20, 18, '#5ce1e6'); // cyan pixel frame
+  px(ctx, x + 1, y + 1, 20, 2, '#a8f9ff');
+  px(ctx, x + 2, y + 2, 18, 16, '#12192e'); // deep space slate backdrop
+  px(ctx, x + 2, y + 2, 18, 1, '#253663');
+
+  const hover = Math.sin(t * 2.6) > 0.4 ? -1 : 0;
+  const cx = x + 11;
+  const cy = y + 10 + hover;
+
+  // Orbiting micro-stars
+  if (Math.floor(t * 2.5) % 2 === 0) {
+    px(ctx, x + 4, y + 5, 1, 1, '#b388ff');
+    px(ctx, x + 17, y + 14, 1, 1, '#6ea8ff');
+  } else {
+    px(ctx, x + 17, y + 5, 1, 1, '#6ea8ff');
+    px(ctx, x + 4, y + 14, 1, 1, '#b388ff');
+  }
+
+  // 4-point Antigravity star crystal
+  px(ctx, cx - 1, cy - 5, 2, 10, '#4f8cff');
+  px(ctx, cx - 5, cy - 1, 10, 2, '#4f8cff');
+  px(ctx, cx - 2, cy - 3, 4, 6, '#5ce1e6');
+  px(ctx, cx - 3, cy - 2, 6, 4, '#5ce1e6');
+  px(ctx, cx - 1, cy - 2, 2, 4, '#a8f9ff');
+  px(ctx, cx - 2, cy - 1, 4, 2, '#a8f9ff');
+  px(ctx, cx - 1, cy - 1, 2, 2, '#ffffff');
+}
+
+export function drawAgyMatEmblem(ctx, cx, cy) {
+  // Woven electric-cyan Antigravity 4-point star emblem on the Entrance Foyer welcome mat
+  const x = Math.round(cx);
+  const y = Math.round(cy);
+  px(ctx, x - 1, y - 3, 2, 7, '#4f8cff');
+  px(ctx, x - 4, y, 8, 1, '#4f8cff');
+  px(ctx, x - 2, y - 1, 4, 3, '#5ce1e6');
+  px(ctx, x - 1, y, 2, 1, '#d9faff');
+}
+
+// ============================================================================
+// CAFE LOUNGE INTERACTIVE PIXEL FISH TANK (48x32 = 3x2 tiles)
+// ============================================================================
+
+export function drawFishTank(ctx, x, y, t, hovered = false, fishList = []) {
+  // Drop shadow on lounge carpet
+  px(ctx, x + 2, y + 29, 44, 4, 'rgba(8, 6, 16, 0.45)');
+
+  // Hover glow highlight frame
+  if (hovered) {
+    px(ctx, x, y - 2, 48, 33, '#5ce1e6');
+  }
+
+  // Wooden aquarium stand cabinet (lower half)
+  px(ctx, x + 2, y + 20, 44, 11, OUT);
+  px(ctx, x + 3, y + 21, 42, 9, '#5c3a24');
+  px(ctx, x + 3, y + 21, 42, 2, '#7d5034');
+  px(ctx, x + 5, y + 24, 17, 5, '#472b19');
+  px(ctx, x + 26, y + 24, 17, 5, '#472b19');
+  px(ctx, x + 19, y + 26, 2, 1, '#ffbe55');
+  px(ctx, x + 27, y + 26, 2, 1, '#ffbe55');
+
+  // Glass tank frame & hood (upper half, slightly taller for depth)
+  px(ctx, x + 1, y - 1, 46, 22, OUT);
+  px(ctx, x + 2, y, 44, 3, '#252136'); // hood
+  px(ctx, x + 6, y + 2, 36, 1, hovered ? '#a8f9ff' : '#5ce1e6'); // overhead tank LED
+
+  // Glowing ocean water interior (42x16)
+  const wx = x + 3;
+  const wy = y + 3;
+  px(ctx, wx, wy, 42, 16, '#0e3c5c');
+  px(ctx, wx, wy, 42, 5, '#195f85');
+  px(ctx, wx, wy + 13, 42, 3, '#c9a46d'); // sandy bottom
+  px(ctx, wx, wy + 13, 42, 1, '#e0bf89');
+
+  // Mini swaying green kelp + coral inside tank
+  const kSway = Math.sin(t * 2.4) > 0 ? 1 : 0;
+  px(ctx, wx + 3 + kSway, wy + 7, 2, 6, '#39a86b');
+  px(ctx, wx + 37 - kSway, wy + 8, 2, 5, '#2b8a57');
+  px(ctx, wx + 13, wy + 10, 4, 3, '#ff7a59');
+  px(ctx, wx + 29, wy + 10, 5, 3, '#b388ff');
+
+  // Tiny animated pixel fish swimming inside the lounge tank!
+  const colors = fishList.length > 0
+    ? fishList.slice(0, 5).map((f) => {
+        if (f.species === 'clownfish') return '#ff7a2f';
+        if (f.species === 'neon_tetra') return '#45f0ff';
+        if (f.species === 'goldfish') return '#ffbe3b';
+        if (f.species === 'pufferfish') return '#f0c954';
+        if (f.species === 'betta') return '#b388ff';
+        if (f.species === 'turtle') return '#64e38c';
+        if (f.species === 'jellyfish') return '#ff99d6';
+        if (f.species === 'crayfish') return '#2e8bff';
+        if (f.species === 'shrimp') return '#ff4757';
+        if (f.species === 'angelfish') return '#dce8f2';
+        if (f.species === 'koi') return '#ff6348';
+        if (f.species === 'seahorse') return '#f5b041';
+        if (f.species === 'axolotl') return '#ffb59e';
+        return '#5ce1e6';
+      })
+    : ['#ff7a2f', '#45f0ff', '#ffbe3b'];
+
+  colors.forEach((col, i) => {
+    const speed = 0.55 + (i % 3) * 0.22;
+    const raw = (Math.sin(t * speed + i * 1.9) + 1) * 0.5;
+    const fx = wx + 4 + Math.round(raw * 31);
+    const fy = wy + 3 + (i % 3) * 3 + Math.round(Math.sin(t * 3 + i) * 0.8);
+    px(ctx, fx, fy, 3, 2, col);
+    px(ctx, fx + (Math.cos(t * speed + i * 1.9) >= 0 ? -1 : 3), fy, 1, 2, col);
+  });
+
+  // Mini rising bubbles
+  const b1 = Math.floor(t * 6) % 10;
+  const b2 = Math.floor(t * 6 + 5) % 10;
+  px(ctx, wx + 7, wy + 11 - b1, 1, 1, '#a8f9ff');
+  px(ctx, wx + 33, wy + 11 - b2, 1, 1, '#ffffff');
+
+  // Glass reflection shimmer lines
+  px(ctx, wx + 1, wy + 1, 1, 11, 'rgba(255,255,255,0.22)');
+  px(ctx, wx + 3, wy + 2, 1, 5, 'rgba(255,255,255,0.14)');
 }

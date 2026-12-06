@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Claude Agent Office — 2D Pixel HQ</title>
+  <link rel="icon" type="image/svg+xml" id="app-favicon" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet" />
@@ -15,11 +16,23 @@
     <header class="hud-bar">
       <div class="hud-left">
         <div class="brand">
+          <img src="/favicon.svg" alt="Provider Logo" class="brand-logo" id="brand-logo" />
           <span class="brand-dot" id="conn-dot"></span>
-          <span class="brand-title">AGENT OFFICE</span>
+          <span class="brand-title" id="brand-title">CLAUDE OFFICE</span>
           <span class="mode-badge" id="mode-badge">LIVE</span>
         </div>
-        <div class="stat-chips">
+
+        <!-- Provider Mode Switcher: CLAUDE CODE CLI | AGY CLI -->
+        <div class="provider-switch" role="group" aria-label="CLI Provider Mode">
+          <button class="prov-btn active" id="prov-claude" data-provider="claude" title="Claude Code CLI Mode">
+            <img src="/favicon.svg" alt="" class="prov-icon" />CLAUDE
+          </button>
+          <button class="prov-btn" id="prov-agy" data-provider="agy" title="Antigravity (agy) CLI Mode">
+            <img src="/favicon-agy.svg" alt="" class="prov-icon" />AGY
+          </button>
+        </div>
+
+        <div class="stat-chips" id="office-stats">
           <div class="chip" title="Agents currently in office">
             <span class="chip-label">AGENTS</span>
             <span class="chip-val" id="stat-agents">0</span>
@@ -28,7 +41,7 @@
             <span class="chip-label">BUSY</span>
             <span class="chip-val accent-green" id="stat-busy">0</span>
           </div>
-          <div class="chip" title="Total tool actions observed">
+          <div class="chip" title="Total tool actions observed (+5 coins each)">
             <span class="chip-label">TOOLS</span>
             <span class="chip-val accent-amber" id="stat-tools">0</span>
           </div>
@@ -37,74 +50,174 @@
 
       <div class="hud-controls">
         <button class="px-btn" id="btn-theme" title="Cycle Lighting: Night / Sunset / Day">
-          🌙 NIGHT
+          <img src="/assets/icons/moon.svg" alt="" class="px-icon" />NIGHT
         </button>
         <button class="px-btn" id="btn-sound" title="Toggle 8-bit chiptune sound FX">
-          🔇 SFX
+          <img src="/assets/icons/sound-off.svg" alt="" class="px-icon" />SFX
         </button>
         <button class="px-btn btn-accent" id="btn-demo" title="Toggle Demo Multi-Agent Team">
-          ▶ DEMO TEAM
+          <img src="/assets/icons/play.svg" alt="" class="px-icon" />DEMO TEAM
         </button>
         <button class="px-btn" id="btn-spawn" title="Spawn an extra pixel subagent">
           + AGENT
         </button>
-        <button class="px-btn" id="btn-panel" title="Toggle Activity Feed sidebar">
-          ▤ FEED
+        <button class="px-btn btn-accent" id="btn-back-office" hidden title="Return to Office (Esc)">
+          <img src="/assets/icons/back.svg" alt="" class="px-icon" />OFFICE
+        </button>
+        <button class="px-btn btn-aqua" id="btn-feed" hidden title="Drop fish food across the aquarium">
+          <img src="/assets/icons/food.svg" alt="" class="px-icon" />FEED ALL
+        </button>
+        <button class="px-btn" id="btn-terminal" title="Toggle Built-in Studio Terminal (Ctrl+`)">
+          <img src="/assets/icons/terminal.svg" alt="" class="px-icon" />TERM
+        </button>
+        <button class="px-btn active" id="btn-panel" title="Toggle Sidebar">
+          <img src="/assets/icons/panel.svg" alt="" class="px-icon" />PANEL
         </button>
       </div>
     </header>
 
-    <!-- Main Workspace: Pixel Canvas + Collapsible Feed/Inspector -->
+    <!-- Main Workspace: Pixel Canvas + Built-in Studio Terminal + Context-Aware Sidebar -->
     <main class="workspace">
-      <section class="stage-wrap" id="stage-wrap">
-        <canvas id="office-canvas"></canvas>
+      <div class="stage-col">
+        <section class="stage-wrap" id="stage-wrap">
+          <canvas id="office-canvas"></canvas>
 
-        <!-- Empty-state hint when no Claude CLI session is active yet -->
-        <div class="empty-banner" id="empty-banner" hidden>
-          <div class="empty-card">
-            <div class="empty-title">OFFICE IS QUIET...</div>
-            <p>Start vibe coding in <code>claude</code> CLI and your agents will walk in automatically!</p>
-            <button class="px-btn btn-accent" id="btn-empty-demo">▶ Launch Demo Team</button>
+          <!-- Empty-state hint when no CLI session is active yet (Office view only) -->
+          <div class="empty-banner" id="empty-banner" hidden>
+            <div class="empty-card">
+              <div class="empty-title">OFFICE IS QUIET...</div>
+              <p id="empty-hint">Start vibe coding in <code>claude</code> CLI and your agents will walk in automatically!</p>
+              <button class="px-btn btn-accent" id="btn-empty-demo"><img src="/assets/icons/play.svg" alt="" class="px-icon" />Launch Demo Team</button>
+            </div>
           </div>
-        </div>
 
-        <!-- Bottom Legend Strip -->
-        <div class="zone-legend">
-          <span><i class="dot dot-code"></i>Code</span>
-          <span><i class="dot dot-read"></i>Read</span>
-          <span><i class="dot dot-term"></i>Bash</span>
-          <span><i class="dot dot-plan"></i>Plan/Team</span>
-          <span><i class="dot dot-perm"></i>Need OK</span>
-          <span><i class="dot dot-idle"></i>Coffee/Idle</span>
-        </div>
-      </section>
+          <!-- Bottom Legend Strip -->
+          <div class="zone-legend" id="office-legend">
+            <span><i class="dot dot-code"></i>Code</span>
+            <span><i class="dot dot-read"></i>Read</span>
+            <span><i class="dot dot-term"></i>Bash</span>
+            <span><i class="dot dot-plan"></i>Plan/Team</span>
+            <span><i class="dot dot-perm"></i>Need OK</span>
+            <span><i class="dot dot-idle"></i>Coffee/Idle</span>
+          </div>
+          <div class="zone-legend" id="aquarium-legend" hidden>
+            <span><img src="/assets/icons/food.svg" alt="" class="px-icon" />Click water to feed</span>
+            <span><img src="/assets/icons/heart.svg" alt="" class="px-icon" />Click fish to pet/rename</span>
+            <span id="aqua-legend-cli"><img src="/assets/icons/coin.svg" alt="" class="px-icon" />Claude CLI tools earn +5 coins</span>
+            <span><img src="/assets/icons/esc.svg" alt="" class="px-icon" />Esc to exit tank</span>
+          </div>
+        </section>
 
+        <!-- Cozy Built-in Studio Console (AGY/Claude CLI + PowerShell) -->
+        <section class="terminal-drawer" id="terminal-drawer" hidden>
+          <div class="term-resizer" id="term-resizer" title="Drag to resize console"></div>
+          <div class="term-header">
+            <div class="term-title-group">
+              <div class="term-mode-tabs" role="tablist">
+                <button type="button" class="term-tab active" id="term-tab-cli" data-mode="cli">
+                  <img src="/favicon-agy.svg" alt="" class="px-icon" id="term-cli-icon" /><span id="term-cli-label">AGY CLI</span>
+                </button>
+                <button type="button" class="term-tab" id="term-tab-shell" data-mode="shell">
+                  <img src="/assets/icons/terminal.svg" alt="" class="px-icon" />SHELL
+                </button>
+              </div>
+              <span class="term-dot" id="term-dot"></span>
+              <span class="term-cwd" id="term-cwd"></span>
+            </div>
+            <div class="term-actions">
+              <button type="button" class="term-mini-btn term-btn-stop" id="term-btn-stop" hidden title="Stop active CLI turn">STOP</button>
+              <button type="button" class="term-mini-btn" id="term-btn-new" title="Start a new CLI conversation">NEW CHAT</button>
+              <button type="button" class="term-mini-btn" id="term-btn-clear" title="Clear output (Ctrl+L)">CLEAR</button>
+              <button type="button" class="term-mini-btn" id="term-btn-restart" hidden title="Restart PowerShell session">RESTART</button>
+              <button type="button" class="close-btn" id="term-btn-close" aria-label="Close console"><img src="/assets/icons/close.svg" alt="" class="px-icon" /></button>
+            </div>
+          </div>
+          <div class="term-output" id="term-output" role="log" aria-live="polite"></div>
+          <form class="term-form" id="term-form" autocomplete="off">
+            <span class="term-prompt" id="term-prompt">agy&gt;</span>
+            <input type="text" class="term-input" id="term-input" placeholder="Ask agy anything... (tips: /cd folder, /new)" spellcheck="false" />
+          </form>
+        </section>
+      </div>
+
+      <!-- Sidebar: switches cleanly between Office panel and Aquarium panel -->
       <aside class="side-panel" id="side-panel">
-        <!-- Agent Inspector (shown when clicking an agent) -->
-        <div class="panel-section inspector" id="inspector" hidden>
-          <div class="panel-header">
-            <span>AGENT INSPECTOR</span>
-            <button class="close-btn" id="btn-close-inspector">✕</button>
+        <!-- OFFICE SIDEBAR CONTENT -->
+        <div class="sidebar-group" id="office-sidebar">
+          <div class="panel-section inspector" id="inspector" hidden>
+            <div class="panel-header">
+              <span>AGENT INSPECTOR</span>
+              <button class="close-btn" id="btn-close-inspector" aria-label="Close"><img src="/assets/icons/close.svg" alt="" class="px-icon" /></button>
+            </div>
+            <div class="inspector-body" id="inspector-body"></div>
           </div>
-          <div class="inspector-body" id="inspector-body"></div>
+
+          <div class="panel-section roster-section">
+            <div class="panel-header">
+              <span>IN OFFICE</span>
+              <span class="panel-count" id="roster-count">0</span>
+            </div>
+            <div class="roster-list" id="roster-list"></div>
+          </div>
+
+          <div class="panel-section feed-section">
+            <div class="panel-header">
+              <span>ACTIVITY LOG</span>
+              <span class="panel-hint">LIVE</span>
+            </div>
+            <div class="feed-list" id="feed-list"></div>
+          </div>
         </div>
 
-        <!-- Roster -->
-        <div class="panel-section roster-section">
-          <div class="panel-header">
-            <span>IN OFFICE</span>
-            <span class="panel-count" id="roster-count">0</span>
+        <!-- AQUARIUM SIDEBAR CONTENT -->
+        <div class="sidebar-group" id="aquarium-sidebar" hidden>
+          <!-- Fish Inspector (shown when a fish is selected) -->
+          <div class="panel-section inspector" id="fish-inspector" hidden>
+            <div class="panel-header">
+              <span>FISH CARE</span>
+              <button class="close-btn" id="btn-close-fish-inspector" aria-label="Close"><img src="/assets/icons/close.svg" alt="" class="px-icon" /></button>
+            </div>
+            <div class="inspector-body" id="fish-inspector-body"></div>
           </div>
-          <div class="roster-list" id="roster-list"></div>
-        </div>
 
-        <!-- Live Activity Feed -->
-        <div class="panel-section feed-section">
-          <div class="panel-header">
-            <span>ACTIVITY LOG</span>
-            <span class="panel-hint">LIVE</span>
+          <!-- Tank Controls & Decor -->
+          <div class="panel-section">
+            <div class="panel-header">
+              <span>TANK CONTROLS</span>
+              <span class="panel-count" id="aqua-coins-side"><img src="/assets/icons/coin.svg" alt="" class="px-icon" /> 120</span>
+            </div>
+            <div class="aqua-controls">
+              <div class="decor-grid" id="decor-grid">
+                <button class="mini-toggle" data-decor="bubbler"><img src="/assets/icons/bubble.svg" alt="" class="px-icon" />Bubbler</button>
+                <button class="mini-toggle" data-decor="treasure"><img src="/assets/icons/chest.svg" alt="" class="px-icon" />Chest</button>
+                <button class="mini-toggle" data-decor="coral"><img src="/assets/icons/coral.svg" alt="" class="px-icon" />Coral</button>
+                <button class="mini-toggle" data-decor="clawdStatue" id="btn-decor-statue"><img src="/favicon.svg" alt="" class="prov-icon-sm" id="decor-statue-icon" /><span id="decor-statue-label">Claude</span></button>
+                <button class="mini-toggle" id="btn-autofeed"><img src="/assets/icons/bot.svg" alt="" class="px-icon" />Auto-Feed</button>
+              </div>
+              <div class="aqua-tip" id="aqua-tip">Saved automatically · Coding in Claude CLI earns +5 coins per tool!</div>
+            </div>
           </div>
-          <div class="feed-list" id="feed-list"></div>
+
+          <!-- My Fish Roster -->
+          <div class="panel-section aqua-roster-section">
+            <div class="panel-header">
+              <span>MY FISH</span>
+              <span class="panel-count" id="fish-count">0</span>
+            </div>
+            <div class="roster-list" id="fish-roster"></div>
+          </div>
+
+          <!-- Adopt New Fish Shop -->
+          <div class="panel-section aqua-shop-section">
+            <div class="panel-header">
+              <span>ADOPT FISH</span>
+              <span class="panel-hint">SHOP</span>
+            </div>
+            <div class="shop-name-row">
+              <input type="text" id="adopt-name-input" class="px-input" maxlength="18" placeholder="Optional fish name..." />
+            </div>
+            <div class="shop-list" id="fish-shop"></div>
+          </div>
         </div>
       </aside>
     </main>

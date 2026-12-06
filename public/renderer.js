@@ -1,5 +1,6 @@
 // Crisp 2D Pixel Art 6-Wing Role-Based Office Renderer (HiDPI text overlays + 60fps)
 import { TILE, COLS, ROWS, WORLD_W, WORLD_H, ROOMS, PARTITION_WALLS, FURNITURE, ZONES } from './office-map.js';
+import { getAsset, getFloorTile } from './asset-loader.js';
 import {
   drawCharacter,
   drawOfficeCat,
@@ -25,6 +26,11 @@ import {
   drawSofa,
   drawArcade,
   drawPlant,
+  drawClawdLogoPlaque,
+  drawClawdMatEmblem,
+  drawAgyLogoPlaque,
+  drawAgyMatEmblem,
+  drawFishTank,
 } from './sprites.js';
 
 const STATUS_BADGE = {
@@ -48,6 +54,37 @@ const STARS = Array.from({ length: 18 }, (_, i) => ({
   phase: i * 0.9,
 }));
 
+// Lazy floating warm dust motes drifting through the cozy indie studio
+const DUST_MOTES = Array.from({ length: 20 }, (_, i) => ({
+  x: (i * 73 + 29) % (WORLD_W - 40) + 20,
+  y: (i * 47 + 60) % (WORLD_H - 90) + 52,
+  speed: 0.25 + (i % 4) * 0.12,
+  phase: i * 1.37,
+}));
+
+// Lookup set of all solid wall tiles (outer perimeter + interior partition walls)
+// so wall segments weld cleanly at every corner, T-junction, and perimeter edge.
+const WALL_TILE_SET = new Set();
+for (let y = 0; y < ROWS; y++) {
+  for (let x = 0; x < COLS; x++) {
+    if (y < 3 || y === ROWS - 1 || x === 0 || x === COLS - 1) {
+      if (!(y === ROWS - 1 && (x === 20 || x === 21))) {
+        WALL_TILE_SET.add(`${x},${y}`);
+      }
+    }
+  }
+}
+for (const wall of PARTITION_WALLS) {
+  for (let dy = 0; dy < wall.h; dy++) {
+    for (let dx = 0; dx < wall.w; dx++) {
+      WALL_TILE_SET.add(`${wall.x + dx},${wall.y + dy}`);
+    }
+  }
+}
+function isWallTile(tx, ty) {
+  return WALL_TILE_SET.has(`${tx},${ty}`);
+}
+
 export class OfficeRenderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -59,6 +96,7 @@ export class OfficeRenderer {
     this.octx.imageSmoothingEnabled = false;
 
     this.theme = 'night';
+    this.provider = 'claude';
     this.scale = 2;
     this.dpr = window.devicePixelRatio || 1;
     this.cssW = WORLD_W * 2;
@@ -97,7 +135,7 @@ export class OfficeRenderer {
   }
 
   render(state) {
-    const { entities, cat, selectedId, hoveredId, t, dt } = state;
+    const { entities, cat, selectedId, hoveredId, fishTankHovered = false, fishList = [], t, dt } = state;
     const ctx = this.octx;
     ctx.imageSmoothingEnabled = false;
 
@@ -186,6 +224,7 @@ export class OfficeRenderer {
             case 'coffee_bar':     drawCoffeeBar(ctx, fx, fy, t); break;
             case 'sofa':           drawSofa(ctx, fx, fy); break;
             case 'arcade':         drawArcade(ctx, fx, fy, t); break;
+            case 'fish_tank':      drawFishTank(ctx, fx, fy, t, fishTankHovered, fishList); break;
             case 'plant':          drawPlant(ctx, fx, fy, t); break;
           }
         },
@@ -195,7 +234,7 @@ export class OfficeRenderer {
     if (cat) {
       drawList.push({
         sortY: cat.y,
-        draw: () => drawOfficeCat(ctx, cat.x, cat.y, cat.state, t),
+        draw: () => drawOfficeCat(ctx, cat.x, cat.y, cat.state, t, cat.tx < cat.x ? 'left' : 'right'),
       });
     }
 
@@ -209,7 +248,8 @@ export class OfficeRenderer {
             facing: ent.facing,
             walking: ent.walking,
             seated,
-            typing: seated && ['coding', 'terminal', 'browsing', 'reading', 'planning'].includes(ent.status),
+            typing: seated && ['coding', 'terminal', 'planning'].includes(ent.status),
+            reading: !ent.walking && ['reading', 'browsing'].includes(ent.status),
             coffee: !ent.walking && (ent.status === 'idle' || ent.status === 'done'),
             waving: ent.status === 'permission',
             selected: ent.id === selectedId,
@@ -236,6 +276,9 @@ export class OfficeRenderer {
     this.ctx.save();
     this.ctx.scale(this.dpr, this.dpr);
     this.drawRoomPlaques(this.ctx);
+    if (fishTankHovered) {
+      this.drawFishTankTooltip(this.ctx, fishList.length);
+    }
     for (const ent of entities) {
       this.drawAgentHUD(this.ctx, ent, ent.id === selectedId || ent.id === hoveredId, t);
     }
@@ -244,24 +287,40 @@ export class OfficeRenderer {
   }
 
   drawFloors(ctx) {
-    // Base central hallway (warm stone-oak corridor)
+    // Base central hallway (warm cozy oak corridor using pixel floor texture)
+    const hallTile = getFloorTile('floor_1', '#735b4b', 0.34);
     for (let ty = 3; ty < ROWS; ty++) {
       for (let tx = 0; tx < COLS; tx++) {
         const pxX = tx * TILE;
         const pxY = ty * TILE;
-        ctx.fillStyle = (tx + ty) % 2 === 0 ? '#5b5263' : '#534a5c';
-        ctx.fillRect(pxX, pxY, TILE, TILE);
-        ctx.fillStyle = 'rgba(255,255,255,0.03)';
-        ctx.fillRect(pxX, pxY, TILE, 1);
+        if (hallTile) {
+          ctx.drawImage(hallTile, pxX, pxY);
+        } else {
+          ctx.fillStyle = (tx + ty) % 2 === 0 ? '#735b4b' : '#695243';
+          ctx.fillRect(pxX, pxY, TILE, TILE);
+        }
       }
     }
 
-    // Paint each wing with its own distinct role-themed floor texture
+    // Paint each studio room with warm cozy hardwood, cork, or plush carpet textures
+    const roomTileMap = {
+      walnut: getFloorTile('floor_2', '#875639', 0.44),
+      sage:   getFloorTile('floor_2', '#947a54', 0.40),
+      slate:  getFloorTile('floor_4', '#3b343e', 0.38),
+      cyber:  getFloorTile('floor_2', '#4d3938', 0.42),
+      lab:    getFloorTile('floor_3', '#4b5b5c', 0.34),
+      lounge: getFloorTile('floor_0', '#543848', 0.34),
+    };
     for (const room of ROOMS) {
+      const tileSprite = roomTileMap[room.floor];
       for (let ty = room.y; ty < room.y + room.h; ty++) {
         for (let tx = room.x; tx < room.x + room.w; tx++) {
           const pxX = tx * TILE;
           const pxY = ty * TILE;
+          if (tileSprite) {
+            ctx.drawImage(tileSprite, pxX, pxY);
+            continue;
+          }
 
           if (room.floor === 'walnut') {
             // Architect Suite: rich walnut executive floorboards
@@ -334,12 +393,16 @@ export class OfficeRenderer {
       ctx.fillRect(x + 3, 10 * TILE + 4, 3, 4);
     }
 
-    // 4. Coding Studio subtle cyan LED floor trim along left & bottom edge
-    ctx.fillStyle = 'rgba(92, 225, 230, 0.35)';
-    ctx.fillRect(1 * TILE + 1, 13 * TILE, 1, 6 * TILE - 2);
-    ctx.fillRect(1 * TILE + 1, 18 * TILE + 13, 10 * TILE - 2, 1);
+    // 4. Indie Studio cozy warm woven desk runner rug
+    ctx.fillStyle = '#5c343d';
+    ctx.fillRect(2 * TILE - 4, 15 * TILE + 2, 8 * TILE + 8, 3 * TILE - 4);
+    ctx.fillStyle = '#75434c';
+    ctx.fillRect(2 * TILE - 2, 15 * TILE + 4, 8 * TILE + 4, 3 * TILE - 8);
+    ctx.fillStyle = '#e0a96d';
+    ctx.fillRect(2 * TILE, 15 * TILE + 6, 8 * TILE, 1);
+    ctx.fillRect(2 * TILE, 18 * TILE - 7, 8 * TILE, 1);
 
-    // 5. Cafe Lounge Cozy Woven Rug (under sofa & office cat)
+    // 5. Coffee Lounge Cozy Woven Rug with pixel fringe (under sofa & office cat)
     const rx = 23 * TILE + 6;
     const ry = 15 * TILE + 6;
     const rw = 5 * TILE;
@@ -348,61 +411,127 @@ export class OfficeRenderer {
     ctx.fillRect(rx, ry, rw, rh);
     ctx.fillStyle = '#9e475e';
     ctx.fillRect(rx + 3, ry + 3, rw - 6, rh - 6);
-    ctx.fillStyle = '#d99a5b';
+    ctx.fillStyle = '#e8b974';
     ctx.fillRect(rx + 5, ry + 5, rw - 10, 1);
     ctx.fillRect(rx + 5, ry + rh - 6, rw - 10, 1);
+    for (let fy = ry + 3; fy < ry + rh - 3; fy += 4) {
+      ctx.fillStyle = '#ebd8b7';
+      ctx.fillRect(rx - 2, fy, 2, 2);
+      ctx.fillRect(rx + rw, fy, 2, 2);
+    }
 
-    // 6. Main Entrance Welcome Mat in Foyer
-    ctx.fillStyle = '#3b2b20';
-    ctx.fillRect(20 * TILE + 1, 18 * TILE + 4, 2 * TILE - 2, 10);
-    ctx.fillStyle = '#b57b4a';
-    ctx.fillRect(20 * TILE + 3, 18 * TILE + 6, 2 * TILE - 6, 6);
+    // 6. Main Entrance Welcome Mat in Foyer with provider emblem!
+    if (this.provider === 'agy') {
+      ctx.fillStyle = '#18243b';
+      ctx.fillRect(20 * TILE + 1, 18 * TILE + 3, 2 * TILE - 2, 11);
+      ctx.fillStyle = '#25395e';
+      ctx.fillRect(20 * TILE + 3, 18 * TILE + 5, 2 * TILE - 6, 7);
+      drawAgyMatEmblem(ctx, 21 * TILE, 18 * TILE + 8);
+    } else {
+      ctx.fillStyle = '#3b2b20';
+      ctx.fillRect(20 * TILE + 1, 18 * TILE + 3, 2 * TILE - 2, 11);
+      ctx.fillStyle = '#b57b4a';
+      ctx.fillRect(20 * TILE + 3, 18 * TILE + 5, 2 * TILE - 6, 7);
+      drawClawdMatEmblem(ctx, 21 * TILE, 18 * TILE + 8);
+    }
   }
 
   drawOuterWalls(ctx, t) {
-    // Top Back Wall (rows 0..2 = 48px high), subtly tinted per top wing!
-    // Architect Suite wall (warm charcoal/wood)
-    ctx.fillStyle = '#30273b';
+    // Cozy warm indie studio back walls (terracotta plaster, sage library plaster, warm charcoal brick)
+    ctx.fillStyle = '#4a3236';
     ctx.fillRect(0, 0, 11 * TILE, 3 * TILE);
-    // Research Lab wall (deep olive-slate)
-    ctx.fillStyle = '#283638';
+    ctx.fillStyle = '#3e3d35';
     ctx.fillRect(11 * TILE, 0, 10 * TILE, 3 * TILE);
-    // DevOps Bunker wall (cold steel)
-    ctx.fillStyle = '#1f2536';
+    ctx.fillStyle = '#332b36';
     ctx.fillRect(21 * TILE, 0, 11 * TILE, 3 * TILE);
 
-    // Wainscoting / lower wall molding
-    ctx.fillStyle = '#4f3728';
+    // Subtle warm exposed pixel brick texture patches on the studio walls
+    ctx.fillStyle = 'rgba(255, 200, 150, 0.06)';
+    for (let by = 6; by < 30; by += 6) {
+      for (let bx = 20 + ((by / 6) % 2) * 8; bx < WORLD_W - 20; bx += 18) {
+        ctx.fillRect(bx, by, 10, 3);
+      }
+    }
+
+    // Rich honey-walnut wood wainscoting & dado rail molding
+    ctx.fillStyle = '#6e452b';
     ctx.fillRect(0, 34, 21 * TILE, 14);
-    ctx.fillStyle = '#2d354a';
+    ctx.fillStyle = '#52382e';
     ctx.fillRect(21 * TILE, 34, 11 * TILE, 14);
+    ctx.fillStyle = '#8f5d3c';
+    ctx.fillRect(0, 33, WORLD_W, 2);
+    for (let wx = 16; wx < WORLD_W - 16; wx += 16) {
+      ctx.fillStyle = 'rgba(20, 10, 6, 0.25)';
+      ctx.fillRect(wx, 35, 1, 11);
+    }
     ctx.fillStyle = '#171324';
     ctx.fillRect(0, 46, WORLD_W, 2);
 
-    // Outer perimeter walls (left, right, bottom except foyer doorway x=20..21)
-    ctx.fillStyle = '#1b1729';
+    // Outer perimeter timber walls (left, right, bottom except foyer doorway x=20..21)
+    ctx.fillStyle = '#24191e';
     ctx.fillRect(0, 0, TILE, WORLD_H);
     ctx.fillRect(WORLD_W - TILE, 0, TILE, WORLD_H);
-    ctx.fillRect(0, WORLD_H - 12, 20 * TILE, 12);
-    ctx.fillRect(22 * TILE, WORLD_H - 12, WORLD_W - 22 * TILE, 12);
-
-    // Entrance glass sliding door frame
-    ctx.fillStyle = '#5ce1e6';
-    ctx.fillRect(20 * TILE, WORLD_H - 6, 2 * TILE, 2);
+    ctx.fillRect(0, WORLD_H - TILE, 20 * TILE, TILE);
+    ctx.fillRect(22 * TILE, WORLD_H - TILE, WORLD_W - 22 * TILE, TILE);
+    // Warm wooden top bevel along bottom perimeter wall
+    ctx.fillStyle = '#5e4032';
+    ctx.fillRect(TILE, WORLD_H - TILE, 19 * TILE, 2);
+    ctx.fillRect(22 * TILE, WORLD_H - TILE, WORLD_W - 23 * TILE, 2);
     ctx.fillStyle = '#171324';
-    ctx.fillRect(20 * TILE - 2, WORLD_H - 12, 2, 12);
-    ctx.fillRect(22 * TILE, WORLD_H - 12, 2, 12);
+    ctx.fillRect(TILE, WORLD_H - TILE - 1, 19 * TILE, 1);
+    ctx.fillRect(22 * TILE, WORLD_H - TILE - 1, WORLD_W - 23 * TILE, 1);
 
-    // Panoramic Window in Architect Suite (left side)
+    // Warm glass entrance sliding door frame
+    ctx.fillStyle = '#ffbd59';
+    ctx.fillRect(20 * TILE, WORLD_H - 8, 2 * TILE, 2);
+    ctx.fillStyle = '#171324';
+    ctx.fillRect(20 * TILE - 2, WORLD_H - TILE, 2, TILE);
+    ctx.fillRect(22 * TILE, WORLD_H - TILE, 2, TILE);
+
+    // Panoramic Window in Design Loft (left side)
     this.drawWindow(ctx, 1 * TILE + 6, 6, 3 * TILE + 4, 24, t);
-    // Real-time Wall Clock in Research Lab
+    // Framed Provider HQ Wall Logo Emblem (Claude Crab vs Antigravity Star)!
+    if (this.provider === 'agy') {
+      drawAgyLogoPlaque(ctx, 10 * TILE + 5, 8, t);
+    } else {
+      drawClawdLogoPlaque(ctx, 10 * TILE + 5, 8, t);
+    }
+    // Real-time Wall Clock in Library Nook
     this.drawClock(ctx, 12 * TILE + 12, 18);
-    // Industrial Cooling Vent in DevOps Bunker
-    ctx.fillStyle = '#121621';
-    ctx.fillRect(28 * TILE + 6, 8, 22, 14);
-    ctx.fillStyle = '#3b4661';
-    for (let vy = 10; vy < 21; vy += 3) {
-      ctx.fillRect(28 * TILE + 8, vy, 18, 1);
+    // Cozy Hanging Trailing Plants along the back studio wall!
+    const hangPlant = getAsset('plant_hanging');
+    if (hangPlant) {
+      ctx.drawImage(hangPlant, 4 * TILE + 10, 4);
+      ctx.drawImage(hangPlant, 19 * TILE + 6, 4);
+      ctx.drawImage(hangPlant, 29 * TILE + 4, 4);
+    }
+    // Twinkling Warm String Fairy Lights draped along the top studio wall!
+    this.drawFairyLights(ctx, 16, 4, WORLD_W - 32, t);
+  }
+
+  drawFairyLights(ctx, x0, y0, width, t) {
+    const segW = 48;
+    const colors = ['#ffe082', '#ffb37b', '#fff5d6', '#ffbd59'];
+    for (let sx = x0; sx < x0 + width; sx += segW) {
+      const span = Math.min(segW, x0 + width - sx);
+      for (let i = 0; i < span; i += 2) {
+        const u = i / span;
+        const sag = Math.round(Math.sin(u * Math.PI) * 5);
+        ctx.fillStyle = '#2b1e21';
+        ctx.fillRect(sx + i, y0 + sag, 2, 1);
+      }
+      for (let b = 1; b <= 3; b++) {
+        const bx = sx + Math.round((span * b) / 4);
+        const sag = Math.round(Math.sin((b / 4) * Math.PI) * 5);
+        const twinkle = Math.sin(t * 2.4 + bx * 0.25) > -0.35;
+        const col = colors[(Math.floor(sx / segW) + b) % colors.length];
+        ctx.fillStyle = twinkle ? col : '#8c6943';
+        ctx.fillRect(bx, y0 + sag + 1, 2, 2);
+        if (twinkle) {
+          ctx.fillStyle = 'rgba(255, 224, 130, 0.28)';
+          ctx.fillRect(bx - 1, y0 + sag, 4, 4);
+        }
+      }
     }
   }
 
@@ -413,33 +542,69 @@ export class OfficeRenderer {
     const h = wall.h * TILE;
 
     if (wall.orient === 'h') {
-      // Crisp horizontal glass-and-frame office divider
-      ctx.fillStyle = 'rgba(8, 6, 16, 0.35)';
-      ctx.fillRect(x, y + h - 2, w, 4);
+      const connL = isWallTile(wall.x - 1, wall.y);
+      const connR = isWallTile(wall.x + wall.w, wall.y);
+      const extL = connL ? 5 : 0;
+      const extR = connR ? 5 : 0;
+      const dx = x - extL;
+      const dw = w + extL + extR;
+
+      // Cozy walnut-wood & warm amber-glass indie studio divider welded into side walls
+      ctx.fillStyle = 'rgba(18, 10, 12, 0.35)';
+      ctx.fillRect(dx, y + h - 2, dw, 4);
       ctx.fillStyle = '#171324';
-      ctx.fillRect(x, y + 2, w, h - 3);
-      // Lower solid wall panel
-      ctx.fillStyle = '#3b3552';
-      ctx.fillRect(x + 1, y + 8, w - 2, h - 10);
-      // Upper frosted glass transom pane
-      ctx.fillStyle = '#6da6bd';
-      ctx.fillRect(x + 1, y + 3, w - 2, 5);
-      ctx.fillStyle = '#a4dcf0';
-      ctx.fillRect(x + 2, y + 4, w - 4, 1);
-      // Top frame cap
-      ctx.fillStyle = '#595175';
-      ctx.fillRect(x, y + 2, w, 1);
+      ctx.fillRect(dx, y + 2, dw, h - 3);
+      // Lower warm timber wood panel
+      ctx.fillStyle = '#5c3c2e';
+      ctx.fillRect(dx + (connL ? 0 : 1), y + 8, dw - (connL ? 0 : 1) - (connR ? 0 : 1), h - 10);
+      // Upper warm amber-lit studio transom glass
+      ctx.fillStyle = '#b88958';
+      ctx.fillRect(dx + (connL ? 0 : 1), y + 3, dw - (connL ? 0 : 1) - (connR ? 0 : 1), 5);
+      ctx.fillStyle = '#f2d09b';
+      ctx.fillRect(dx + (connL ? 0 : 2), y + 4, dw - (connL ? 0 : 2) - (connR ? 0 : 2), 1);
+      // Top honey-wood frame cap
+      ctx.fillStyle = '#7d543e';
+      ctx.fillRect(dx, y + 2, dw, 1);
+
+      // Clean timber pillar posts at any T-junctions
+      for (let tx = wall.x; tx < wall.x + wall.w; tx++) {
+        if (isWallTile(tx, wall.y - 1) || isWallTile(tx, wall.y + 1)) {
+          const px = tx * TILE + 3;
+          ctx.fillStyle = '#171324';
+          ctx.fillRect(px, y + 1, 10, h - 2);
+          ctx.fillStyle = '#6e4835';
+          ctx.fillRect(px + 1, y + 2, 8, h - 4);
+          ctx.fillStyle = '#99684c';
+          ctx.fillRect(px + 1, y + 2, 8, 2);
+        }
+      }
     } else {
-      // Crisp vertical room separator wall
+      const connTop = isWallTile(wall.x, wall.y - 1);
+      const connBot = isWallTile(wall.x, wall.y + wall.h);
+      const connSideTop = isWallTile(wall.x - 1, wall.y) || isWallTile(wall.x + 1, wall.y);
+      const topY = connTop ? y - 2 : (connSideTop ? y + 2 : y);
+      const botY = connBot ? y + h + 5 : y + h;
+      const vh = botY - topY;
+
+      // Cozy vertical walnut studio separator welded cleanly into top/bottom walls
       ctx.fillStyle = '#171324';
-      ctx.fillRect(x + 3, y, 10, h);
-      ctx.fillStyle = '#3b3552';
-      ctx.fillRect(x + 4, y, 8, h);
-      // Frosted glass center strip
-      ctx.fillStyle = '#5c8a9e';
-      ctx.fillRect(x + 6, y + 2, 4, h - 4);
-      ctx.fillStyle = '#8ec7db';
-      ctx.fillRect(x + 6, y + 2, 1, h - 4);
+      ctx.fillRect(x + 3, topY, 10, vh);
+      ctx.fillStyle = '#5c3c2e';
+      ctx.fillRect(x + 4, topY + (connTop ? 0 : 1), 8, vh - (connTop ? 0 : 1) - (connBot ? 0 : 1));
+      // Warm golden frosted glass center strip
+      ctx.fillStyle = '#a87c52';
+      ctx.fillRect(x + 6, topY + 3, 4, Math.max(2, vh - 6));
+      ctx.fillStyle = '#e8c48e';
+      ctx.fillRect(x + 6, topY + 3, 1, Math.max(2, vh - 6));
+      // Corner / junction timber pillar cap
+      if (connSideTop) {
+        ctx.fillStyle = '#171324';
+        ctx.fillRect(x + 3, y + 1, 10, 14);
+        ctx.fillStyle = '#6e4835';
+        ctx.fillRect(x + 4, y + 2, 8, 12);
+        ctx.fillStyle = '#99684c';
+        ctx.fillRect(x + 4, y + 2, 8, 2);
+      }
     }
   }
 
@@ -505,6 +670,11 @@ export class OfficeRenderer {
   }
 
   drawClock(ctx, cx, cy) {
+    const clockImg = getAsset('clock');
+    if (clockImg) {
+      ctx.drawImage(clockImg, Math.round(cx - 8), Math.round(cy - 14));
+      return;
+    }
     ctx.fillStyle = '#171324';
     ctx.fillRect(cx - 5, cy - 5, 10, 10);
     ctx.fillStyle = '#f4efe6';
@@ -520,24 +690,44 @@ export class OfficeRenderer {
   }
 
   drawLighting(ctx, deskStatus, t) {
-    if (this.theme === 'day') return;
+    // Diagonal golden sunbeam through the studio window during Day & Sunset
+    if (this.theme !== 'night') {
+      ctx.save();
+      ctx.fillStyle = this.theme === 'sunset'
+        ? 'rgba(255, 178, 96, 0.14)'
+        : 'rgba(255, 245, 200, 0.11)';
+      ctx.beginPath();
+      ctx.moveTo(22, 32);
+      ctx.lineTo(74, 32);
+      ctx.lineTo(132, 138);
+      ctx.lineTo(54, 138);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
 
-    ctx.fillStyle = this.theme === 'night'
-      ? 'rgba(13, 14, 38, 0.30)'
-      : 'rgba(60, 26, 42, 0.18)';
-    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    if (this.theme === 'night') {
+      // Cozy lo-fi midnight-plum ambiance (warm, never sterile blue)
+      ctx.fillStyle = 'rgba(28, 16, 26, 0.24)';
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    } else if (this.theme === 'sunset') {
+      ctx.fillStyle = 'rgba(82, 34, 36, 0.15)';
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    }
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
-    // Role-themed ambient glow spots
+    // Warm cozy studio pendant & desk lamp light pools!
+    const warmth = this.theme === 'day' ? 0.55 : 1.0;
     const roomLights = [
-      { x: 96,  y: 112, r: 44, c: 'rgba(255, 195, 95, 0.16)' }, // Architect brass lamp
-      { x: 248, y: 112, r: 42, c: 'rgba(92, 225, 230, 0.14)' }, // Research globe/docs
-      { x: 408, y: 104, r: 48, c: 'rgba(255, 146, 72, 0.16)' }, // DevOps console & servers
-      { x: 92,  y: 235, r: 52, c: 'rgba(100, 227, 140, 0.16)' },// Coding Studio RGB glow
-      { x: 240, y: 240, r: 40, c: 'rgba(255, 107, 157, 0.14)' },// QA Lab bench
-      { x: 420, y: 240, r: 52, c: `rgba(255, 185, 95, ${0.16 + Math.sin(t * 2) * 0.02})` }, // Cafe warm lamp
+      { x: 96,  y: 112, r: 54, c: `rgba(255, 198, 108, ${0.20 * warmth})` }, // Design Loft brass lamp
+      { x: 248, y: 112, r: 50, c: `rgba(255, 210, 135, ${0.16 * warmth})` }, // Library Nook reading lamp
+      { x: 408, y: 104, r: 52, c: `rgba(255, 168, 96, ${0.18 * warmth})` },  // Build Bench amber lamp
+      { x: 92,  y: 235, r: 60, c: `rgba(255, 186, 112, ${0.19 * warmth})` }, // Indie Studio warm desk lamps
+      { x: 240, y: 240, r: 46, c: `rgba(255, 175, 155, ${0.15 * warmth})` }, // Playtest Lab soft rose lamp
+      { x: 420, y: 236, r: 62, c: `rgba(255, 192, 102, ${(0.22 + Math.sin(t * 2) * 0.02) * warmth})` }, // Coffee Lounge warm pendant
+      { x: 472, y: 268, r: 34, c: `rgba(92, 225, 230, ${(0.18 + Math.sin(t * 3) * 0.03) * warmth})` }, // Cafe Lounge Fish Tank glow
     ];
 
     for (const l of roomLights) {
@@ -548,17 +738,26 @@ export class OfficeRenderer {
       ctx.fillRect(l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
     }
 
-    // Extra glow around currently occupied desks
+    // Extra warm golden glow around currently active desks
     for (const d of ZONES.desks) {
       const st = deskStatus.get(d.id);
       if (!st || st === 'off') continue;
       const gx = (d.x + 1.5) * TILE;
       const gy = (d.y + 0.7) * TILE;
-      const grad = ctx.createRadialGradient(gx, gy, 3, gx, gy, 34);
-      grad.addColorStop(0, 'rgba(120, 235, 180, 0.16)');
+      const grad = ctx.createRadialGradient(gx, gy, 3, gx, gy, 38);
+      grad.addColorStop(0, 'rgba(255, 215, 140, 0.18)');
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
-      ctx.fillRect(gx - 34, gy - 34, 68, 68);
+      ctx.fillRect(gx - 38, gy - 38, 76, 76);
+    }
+
+    // Gentle floating warm golden dust motes drifting lazily through the studio
+    for (const m of DUST_MOTES) {
+      const mx = Math.round(m.x + Math.sin(t * m.speed + m.phase) * 8);
+      const my = Math.round(m.y + Math.cos(t * m.speed * 0.7 + m.phase) * 5);
+      const alpha = 0.14 + Math.max(0, Math.sin(t * 1.4 + m.phase)) * 0.24;
+      ctx.fillStyle = `rgba(255, 235, 185, ${alpha.toFixed(2)})`;
+      ctx.fillRect(mx, my, 1, 1);
     }
     ctx.restore();
   }
@@ -591,12 +790,50 @@ export class OfficeRenderer {
     }
   }
 
+  drawFishTankTooltip(ctx, fishCount) {
+    const s = this.scale;
+    const fontPx = Math.max(10, Math.round(5.4 * s));
+    ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
+    ctx.textBaseline = 'middle';
+    const label = `FISH TANK (${fishCount}) · CLICK`;
+    const padX = 7;
+    const iconW = Math.max(10, Math.round(fontPx * 1.0));
+    const bw = Math.ceil(ctx.measureText(label).width) + padX * 2 + iconW + 5;
+    const bh = fontPx + 8;
+    const cx = Math.round(29.5 * TILE * s);
+    const bx = Math.max(6, Math.min(this.cssW - bw - 6, Math.round(cx - bw / 2)));
+    const by = Math.round(16 * TILE * s) - bh - 8;
+
+    ctx.fillStyle = 'rgba(8, 6, 16, 0.78)';
+    ctx.fillRect(bx - 1, by + 1, bw + 4, bh + 3);
+    ctx.fillStyle = '#5ce1e6';
+    ctx.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+    ctx.fillStyle = '#102d42';
+    ctx.fillRect(bx, by, bw, bh);
+
+    // Crisp mini pixel fish icon inside tooltip
+    const u = Math.max(1, Math.round(iconW / 8));
+    const ix = bx + padX;
+    const iy = Math.round(by + (bh - 5 * u) / 2);
+    ctx.fillStyle = '#ff7a2f';
+    ctx.fillRect(ix, iy + u, 2 * u, 3 * u);
+    ctx.fillRect(ix + 2 * u, iy, 5 * u, 5 * u);
+    ctx.fillRect(ix + 7 * u, iy + u, u, 3 * u);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(ix + 4 * u, iy + u, u, 3 * u);
+    ctx.fillStyle = '#171324';
+    ctx.fillRect(ix + 6 * u, iy + u, u, u);
+
+    ctx.fillStyle = '#d9fbff';
+    ctx.fillText(label, ix + iconW + 4, Math.round(by + bh / 2) + 0.5);
+  }
+
   drawAgentHUD(ctx, ent, emphasize, t) {
     const s = this.scale;
     const badge = STATUS_BADGE[ent.status] || STATUS_BADGE.idle;
     const cx = Math.round(ent.x * s);
     const footY = Math.round(ent.y * s);
-    const headY = Math.round((ent.y - 24) * s);
+    const headY = Math.round((ent.y - 29) * s);
 
     ctx.textBaseline = 'middle';
 

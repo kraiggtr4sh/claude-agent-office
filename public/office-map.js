@@ -9,13 +9,13 @@ export const WORLD_H = ROWS * TILE; // 320
 
 // Room bounds (used by renderer for distinct floors, room lighting & wall plaques)
 export const ROOMS = [
-  { id: 'architect', label: 'ARCHITECT SUITE', accent: '#ffbe55', x: 1, y: 3, w: 10, h: 7, floor: 'walnut' },
-  { id: 'research',  label: 'RESEARCH LAB',    accent: '#5ce1e6', x: 12, y: 3, w: 9, h: 7, floor: 'sage' },
-  { id: 'devops',    label: 'DEVOPS BUNKER',   accent: '#ff9248', x: 22, y: 3, w: 9, h: 7, floor: 'slate' },
-  { id: 'coding',    label: 'CODING STUDIO',   accent: '#64e38c', x: 1, y: 12, w: 10, h: 7, floor: 'cyber' },
-  { id: 'qa',        label: 'QA & REVIEW LAB', accent: '#ff6b9d', x: 12, y: 12, w: 7, h: 7, floor: 'lab' },
-  { id: 'foyer',     label: 'ENTRANCE',        accent: '#a8a0c7', x: 20, y: 12, w: 2, h: 7, floor: 'corridor' },
-  { id: 'lounge',    label: 'CAFE LOUNGE',     accent: '#d9a46c', x: 23, y: 12, w: 8, h: 7, floor: 'lounge' },
+  { id: 'architect', label: 'DESIGN LOFT',   accent: '#ffbd59', x: 1, y: 3, w: 10, h: 7, floor: 'walnut' },
+  { id: 'research',  label: 'LIBRARY NOOK',  accent: '#7bd389', x: 12, y: 3, w: 9, h: 7, floor: 'sage' },
+  { id: 'devops',    label: 'BUILD BENCH',   accent: '#ff9b5e', x: 22, y: 3, w: 9, h: 7, floor: 'slate' },
+  { id: 'coding',    label: 'INDIE STUDIO',  accent: '#8ee6a8', x: 1, y: 12, w: 10, h: 7, floor: 'cyber' },
+  { id: 'qa',        label: 'PLAYTEST LAB',  accent: '#f28599', x: 12, y: 12, w: 7, h: 7, floor: 'lab' },
+  { id: 'foyer',     label: 'ENTRANCE',      accent: '#cbb5a3', x: 20, y: 12, w: 2, h: 7, floor: 'corridor' },
+  { id: 'lounge',    label: 'COFFEE LOUNGE', accent: '#e8b074', x: 23, y: 12, w: 8, h: 7, floor: 'lounge' },
 ];
 
 // Interior partition wall segments (tile rectangles, solid for collision)
@@ -91,7 +91,8 @@ export const ZONES = {
     { x: 26, y: 15, facing: 'up',    activity: 'coffee' },
     { x: 24, y: 17, facing: 'down',  activity: 'sofa' },
     { x: 26, y: 17, facing: 'down',  activity: 'sofa' },
-    { x: 28, y: 15, facing: 'right', activity: 'arcade' },
+    { x: 28, y: 14, facing: 'right', activity: 'arcade' },
+    { x: 29, y: 18, facing: 'up',    activity: 'aquarium' },
     { x: 27, y: 18, facing: 'left',  activity: 'chat' },
     { x: 23, y: 15, facing: 'right', activity: 'chat' },
   ],
@@ -130,8 +131,8 @@ export const FURNITURE = [
   // === WING 6: CAFE & COZY LOUNGE (x=23..30, y=12..18) ===
   { type: 'coffee_bar',      x: 23, y: 13, w: 4, h: 2, solid: true },
   { type: 'sofa',            x: 24, y: 16, w: 3, h: 2, solid: false },
-  { type: 'arcade',          x: 29, y: 14, w: 2, h: 2, solid: true },
-  { type: 'plant',           x: 29, y: 17, w: 1, h: 2, solid: true },
+  { type: 'arcade',          x: 29, y: 13, w: 2, h: 2, solid: true },
+  { type: 'fish_tank',       x: 28, y: 16, w: 3, h: 2, solid: true, interactive: true },
 
   // === ROLE WORKSTATION DESKS (3x2 tiles each) ===
   ...ZONES.desks.map((d) => ({

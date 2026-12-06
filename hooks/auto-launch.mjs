@@ -151,6 +151,7 @@ try {
   }
 
   const autoOpenDisabled = process.env.AGENT_OFFICE_NO_AUTOOPEN === '1';
+  const skipSessionEvent = process.argv.includes('--no-session-event');
   let state = await getServerState();
 
   if (!autoOpenDisabled) {
@@ -171,7 +172,7 @@ try {
     }
   }
 
-  if (state) {
+  if (state && !skipSessionEvent) {
     await postHook({
       hookEvent: 'SessionStart',
       receivedAt: Date.now(),

@@ -1,13 +1,137 @@
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TranscriptWatcher } from './watcher.mjs';
+import { AgyTranscriptWatcher } from './watcher-agy.mjs';
+import { isAgyPayload, normalizeAgyHook } from './agy-adapter.mjs';
+import { TerminalManager } from './terminal.mjs';
+import { CliRunner } from './cli-runner.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const DATA_DIR = path.join(__dirname, 'data');
+const AQUARIUM_FILE = path.join(DATA_DIR, 'aquarium.json');
 const PORT = Number(process.env.PORT || 3847);
 const HOST = '127.0.0.1';
+
+// Ephemeral per-boot cryptographic session token protecting the built-in local terminal
+// TODO(security): Add Secure flag & __Host- prefix if ever deployed behind HTTPS; local loopback uses http://127.0.0.1.
+const TERM_COOKIE_NAME = 'agent_office_term';
+const TERM_TOKEN = crypto.randomBytes(32).toString('hex');
+const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+const ALLOWED_ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
+const termManager = new TerminalManager();
+const cliRunner = new CliRunner();
+
+function parseCookie(req, name) {
+  const header = req.headers.cookie;
+  if (!header) return '';
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+  return '';
+}
+
+function isAuthorizedTerminalRequest(req, requireOrigin = true) {
+  const host = String(req.headers.host || '').toLowerCase();
+  if (!ALLOWED_HOSTS.has(host)) return false;
+
+  const provided = parseCookie(req, TERM_COOKIE_NAME);
+  if (provided.length !== TERM_TOKEN.length) return false;
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(provided, 'utf8'), Buffer.from(TERM_TOKEN, 'utf8'))) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+
+  if (requireOrigin) {
+    const origin = String(req.headers.origin || '').toLowerCase();
+    if (!ALLOWED_ORIGINS.has(origin)) return false;
+    if (req.headers['x-requested-with'] !== 'AgentOfficeTerminal') return false;
+  }
+  return true;
+}
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+};
+
+// --- Persistent Aquarium State (saved to data/aquarium.json) ---
+function createDefaultAquarium() {
+  const now = Date.now();
+  return {
+    coins: 120,
+    totalFed: 0,
+    autoFeed: false,
+    decor: {
+      bubbler: true,
+      treasure: true,
+      coral: true,
+      clawdStatue: true,
+    },
+    fish: [
+      {
+        id: 'fish-starter-1',
+        species: 'clownfish',
+        name: 'Nemo',
+        xp: 12,
+        hunger: 85,
+        happiness: 92,
+        adoptedAt: now,
+      },
+      {
+        id: 'fish-starter-2',
+        species: 'neon_tetra',
+        name: 'Neon',
+        xp: 8,
+        hunger: 88,
+        happiness: 90,
+        adoptedAt: now,
+      },
+    ],
+    updatedAt: now,
+  };
+}
+
+function loadAquarium() {
+  try {
+    if (fs.existsSync(AQUARIUM_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(AQUARIUM_FILE, 'utf8'));
+      if (parsed && Array.isArray(parsed.fish)) return parsed;
+    }
+  } catch {
+    // fallback to default
+  }
+  const initial = createDefaultAquarium();
+  saveAquariumToDisk(initial);
+  return initial;
+}
+
+function saveAquariumToDisk(state) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    state.updatedAt = Date.now();
+    fs.writeFileSync(AQUARIUM_FILE, JSON.stringify(state, null, 2), 'utf8');
+  } catch {
+    // ignore disk write error
+  }
+}
+
+let aquariumState = loadAquarium();
+
+function awardAquariumCoins(amount) {
+  aquariumState.coins = Math.min(99999, (aquariumState.coins || 0) + amount);
+  saveAquariumToDisk(aquariumState);
+  broadcast('aquarium', aquariumState);
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -93,16 +217,27 @@ function inferRole(agentType, isSubagent) {
   return 'subagent';
 }
 
-function pickName(role, seedStr, customName) {
+function pickName(role, seedStr, customName, provider = 'claude') {
   if (customName) return customName.slice(0, 18);
-  const pool = ROLE_NAMES[role] || ROLE_NAMES.subagent;
-  return pool[hashStr(seedStr) % pool.length];
+  const leadPool = provider === 'agy'
+    ? ['Agy Lead', 'Gemini Chief', 'Gravity Lead', 'Orbit Dev']
+    : ROLE_NAMES.lead;
+  const pool = role === 'lead' ? leadPool : (ROLE_NAMES[role] || ROLE_NAMES.subagent);
+  const used = new Set([...agents.values()].map((a) => a.name));
+  const start = hashStr(seedStr) % pool.length;
+  for (let i = 0; i < pool.length; i++) {
+    const candidate = pool[(start + i) % pool.length];
+    if (!used.has(candidate)) return candidate;
+  }
+  return pool[start];
 }
 
 function pushLog(entry) {
+  const agent = entry.agentId ? agents.get(entry.agentId) : null;
   activityLog.unshift({
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     ts: Date.now(),
+    provider: entry.provider || agent?.provider || 'claude',
     ...entry,
   });
   if (activityLog.length > 50) activityLog.length = 50;
@@ -137,13 +272,23 @@ function upsertAgent(id, attrs = {}) {
   const now = attrs.ts || Date.now();
   const isNew = !agent;
   if (!agent) {
-    const role = attrs.role || inferRole(attrs.agentType, Boolean(attrs.parentId));
+    const provider = attrs.provider || (attrs.isDemo ? 'demo' : 'claude');
+    let role = attrs.role || inferRole(attrs.agentType, Boolean(attrs.parentId));
+    if (role === 'lead' && !attrs.isDemo) {
+      const hasLead = [...agents.values()].some((a) => !a.isDemo && a.provider === provider && a.role === 'lead');
+      if (hasLead) {
+        const wingRoles = ['coder', 'explore', 'devops', 'reviewer', 'subagent'];
+        const usedRoles = new Set([...agents.values()].filter((a) => !a.isDemo && a.provider === provider).map((a) => a.role));
+        role = wingRoles.find((r) => !usedRoles.has(r)) || wingRoles[agents.size % wingRoles.length];
+      }
+    }
     agent = {
       id,
       sessionId: attrs.sessionId || id,
       parentId: attrs.parentId || null,
-      name: pickName(role, id, attrs.customName),
+      name: pickName(role, id, attrs.customName, provider),
       role,
+      provider,
       project: attrs.project || 'Workspace',
       model: attrs.model || '',
       status: attrs.status || 'idle',
@@ -166,6 +311,7 @@ function upsertAgent(id, attrs = {}) {
   if (attrs.tool !== undefined) agent.tool = attrs.tool;
   if (attrs.detail !== undefined) agent.detail = attrs.detail;
   if (attrs.source) agent.source = attrs.source;
+  if (attrs.provider && !agent.isDemo) agent.provider = attrs.provider;
   agent.lastActiveAt = Math.max(agent.lastActiveAt, now);
 
   if (attrs.recordAction) {
@@ -181,7 +327,8 @@ function upsertAgent(id, attrs = {}) {
   return { agent, isNew };
 }
 
-function handleHookPayload(payload) {
+function handleHookPayload(rawPayload) {
+  const payload = isAgyPayload(rawPayload) ? normalizeAgyHook(rawPayload) : rawPayload;
   const eventName = payload.hookEvent || payload.hook_event_name || '';
   const sessionId = payload.session_id || 'local-session';
   const subagentId = payload.agent_id || payload.subagent_id || null;
@@ -190,7 +337,8 @@ function handleHookPayload(payload) {
   const project = cwd ? path.basename(cwd) : undefined;
   const now = Date.now();
 
-  // If a real Claude hook arrives while demo is running, stop demo cleanly so real agents shine
+  const hookProvider = payload._agy ? 'agy' : 'claude';
+  // If a real hook arrives while demo is running, stop demo cleanly so real agents shine
   if (demoRunning) {
     stopDemo(false);
   }
@@ -200,6 +348,7 @@ function handleHookPayload(payload) {
       const { agent } = upsertAgent(agentKey, {
         sessionId,
         project,
+        provider: hookProvider,
         role: 'lead',
         status: 'idle',
         detail: 'Arrived at office',
@@ -248,6 +397,7 @@ function handleHookPayload(payload) {
       const mapped = TOOL_STATUS_MAP[toolName] || { status: 'coding', label: toolName };
       const detail = summarizeToolInput(toolName, payload.tool_input);
       totalToolsExecuted++;
+      awardAquariumCoins(5);
       const { agent } = upsertAgent(agentKey, {
         sessionId,
         parentId: subagentId ? sessionId : null,
@@ -373,10 +523,19 @@ function handleHookPayload(payload) {
     }
   }
 
+  if (payload._agy) {
+    const a = agents.get(agentKey);
+    if (a) {
+      a.source = 'agy-hook';
+      a.provider = 'agy';
+    }
+  }
+
   broadcast('state', getSnapshot());
 }
 
 function handleTranscriptEvent(ev) {
+  const provider = ev.provider || 'claude';
   const agentKey = ev.agentId ? `${ev.sessionId}:${ev.agentId}` : ev.sessionId;
   const existing = agents.get(agentKey);
 
@@ -397,6 +556,7 @@ function handleTranscriptEvent(ev) {
       parentId: ev.agentId ? ev.sessionId : null,
       project: ev.project,
       model: ev.model,
+      provider,
       role: ev.agentId ? inferRole(ev.subagentType, true) : 'lead',
       status: isStaleReplay ? 'idle' : mapped.status,
       tool: isStaleReplay ? '' : ev.tool,
@@ -406,13 +566,14 @@ function handleTranscriptEvent(ev) {
       recordAction: !ev.isReplay,
     });
     if (!ev.isReplay) {
-      pushLog({ agentId: agent.id, agentName: agent.name, status: mapped.status, text: ev.detail });
+      pushLog({ agentId: agent.id, agentName: agent.name, provider, status: mapped.status, text: ev.detail });
     }
   } else if (ev.kind === 'user_prompt') {
     upsertAgent(agentKey, {
       sessionId: ev.sessionId,
       parentId: ev.agentId ? ev.sessionId : null,
       project: ev.project,
+      provider,
       status: isStaleReplay ? 'idle' : 'thinking',
       detail: isStaleReplay ? 'Coffee break' : (ev.detail || 'Thinking...'),
       source: 'transcript',
@@ -424,6 +585,7 @@ function handleTranscriptEvent(ev) {
       parentId: ev.agentId ? ev.sessionId : null,
       project: ev.project,
       model: ev.model,
+      provider,
       status: isStaleReplay ? 'idle' : 'thinking',
       detail: isStaleReplay ? 'Chilling' : 'Deep thinking...',
       source: 'transcript',
@@ -435,6 +597,7 @@ function handleTranscriptEvent(ev) {
       parentId: ev.agentId ? ev.sessionId : null,
       project: ev.project,
       model: ev.model,
+      provider,
       status: isStaleReplay ? 'idle' : (ev.kind === 'turn_done' ? 'done' : 'thinking'),
       detail: isStaleReplay ? 'Idle in office' : (ev.kind === 'turn_done' ? 'Done ✓' : 'Processing...'),
       source: 'transcript',
@@ -646,7 +809,46 @@ const server = http.createServer(async (req, res) => {
     });
     sseClients.add(res);
     res.write(`event: state\ndata: ${JSON.stringify(getSnapshot())}\n\n`);
+    res.write(`event: aquarium\ndata: ${JSON.stringify(aquariumState)}\n\n`);
     req.on('close', () => sseClients.delete(res));
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/aquarium') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(aquariumState));
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/aquarium/save') {
+    const body = await readBody(req);
+    if (body && Array.isArray(body.fish)) {
+      aquariumState = {
+        coins: Math.max(0, Math.min(99999, Number(body.coins ?? aquariumState.coins) || 0)),
+        totalFed: Math.max(0, Number(body.totalFed ?? aquariumState.totalFed) || 0),
+        autoFeed: Boolean(body.autoFeed),
+        decor: {
+          bubbler: body.decor?.bubbler ?? true,
+          treasure: body.decor?.treasure ?? true,
+          coral: body.decor?.coral ?? true,
+          clawdStatue: body.decor?.clawdStatue ?? true,
+        },
+        fish: body.fish.slice(0, 30).map((f) => ({
+          id: String(f.id || `fish-${Date.now()}`),
+          species: String(f.species || 'clownfish'),
+          name: String(f.name || 'Bubbles').slice(0, 18),
+          xp: Math.max(0, Math.min(9999, Number(f.xp) || 0)),
+          hunger: Math.max(0, Math.min(100, Number(f.hunger ?? 80))),
+          happiness: Math.max(0, Math.min(100, Number(f.happiness ?? 85))),
+          adoptedAt: Number(f.adoptedAt) || Date.now(),
+        })),
+        updatedAt: Date.now(),
+      };
+      saveAquariumToDisk(aquariumState);
+      broadcast('aquarium', aquariumState);
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, state: aquariumState }));
     return;
   }
 
@@ -675,38 +877,171 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'POST' && url.pathname === '/api/clear-demo') {
     stopDemo();
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json', ...SECURITY_HEADERS });
     res.end('{"ok":true}');
+    return;
+  }
+
+  // --- Built-In Studio Terminal API (strictly localhost + HttpOnly cookie + Same-Origin) ---
+  if (url.pathname.startsWith('/api/term/')) {
+    const isGet = req.method === 'GET';
+    if (!isAuthorizedTerminalRequest(req, !isGet)) {
+      res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      res.end('{"ok":false,"error":"Forbidden"}');
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/term/session') {
+      const body = await readBody(req);
+      const session = termManager.getOrCreateDefault(body?.cwd);
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      res.end(JSON.stringify({ ok: true, id: session.id, cwd: session.cwd, alive: session.alive }));
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/term/stream') {
+      const id = url.searchParams.get('id') || '';
+      if (!id || !termManager.sessions.has(id)) {
+        res.writeHead(404, { 'Content-Type': 'application/json', ...SECURITY_HEADERS });
+        res.end('{"ok":false,"error":"Unknown session"}');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store',
+        Connection: 'keep-alive',
+        ...SECURITY_HEADERS,
+      });
+      termManager.attachClient(id, res);
+      req.on('close', () => termManager.detachClient(id, res));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/term/input') {
+      const body = await readBody(req);
+      const result = termManager.sendCommand(String(body?.id || ''), String(body?.command ?? ''));
+      res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/term/clear') {
+      const body = await readBody(req);
+      const ok = termManager.clearBacklog(String(body?.id || ''));
+      res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      res.end(JSON.stringify({ ok }));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/term/restart') {
+      const body = await readBody(req);
+      const session = termManager.restartSession(String(body?.id || ''));
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      res.end(JSON.stringify({ ok: true, id: session.id, cwd: session.cwd, alive: session.alive }));
+      return;
+    }
+
+    res.writeHead(405, { 'Content-Type': 'application/json', ...SECURITY_HEADERS });
+    res.end('{"ok":false,"error":"Method not allowed"}');
+    return;
+  }
+
+  // --- Built-In AGY / Claude Streaming CLI API (same strict localhost + cookie + origin guards) ---
+  if (url.pathname.startsWith('/api/cli/')) {
+    const isGet = req.method === 'GET';
+    if (!isAuthorizedTerminalRequest(req, !isGet)) {
+      res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      res.end('{"ok":false,"error":"Forbidden"}');
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/cli/stream') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store',
+        Connection: 'keep-alive',
+        ...SECURITY_HEADERS,
+      });
+      cliRunner.attachClient(res);
+      req.on('close', () => cliRunner.detachClient(res));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/cli/send') {
+      const body = await readBody(req);
+      const result = cliRunner.sendPrompt(String(body?.provider || 'agy'), String(body?.prompt ?? ''), body?.cwd);
+      res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/cli/stop') {
+      const body = await readBody(req);
+      const result = cliRunner.stop(String(body?.provider || 'agy'));
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/cli/reset') {
+      const body = await readBody(req);
+      const result = cliRunner.resetConversation(String(body?.provider || 'agy'));
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/cli/cwd') {
+      const body = await readBody(req);
+      const result = cliRunner.setCwd(String(body?.provider || 'agy'), String(body?.cwd || ''));
+      res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    res.writeHead(405, { 'Content-Type': 'application/json', ...SECURITY_HEADERS });
+    res.end('{"ok":false,"error":"Method not allowed"}');
     return;
   }
 
   // Static file serving
   let reqPath = url.pathname === '/' ? '/index.html' : url.pathname;
-  const safePath = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, '');
-  const filePath = path.join(PUBLIC_DIR, safePath);
-  if (!filePath.startsWith(PUBLIC_DIR)) {
-    res.writeHead(403);
+  const safePath = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, '').replace(/^[/\\]+/, '');
+  const filePath = path.resolve(PUBLIC_DIR, safePath);
+  if (filePath !== PUBLIC_DIR && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
+    res.writeHead(403, SECURITY_HEADERS);
     res.end('Forbidden');
     return;
   }
 
   fs.readFile(filePath, (err, content) => {
     if (err) {
-      res.writeHead(404);
+      res.writeHead(404, SECURITY_HEADERS);
       res.end('Not found');
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': 'no-cache',
-    });
+      ...SECURITY_HEADERS,
+    };
+    if (url.pathname === '/' || url.pathname === '/index.html') {
+      headers['Set-Cookie'] = `${TERM_COOKIE_NAME}=${TERM_TOKEN}; HttpOnly; SameSite=Strict; Path=/`;
+    }
+    res.writeHead(200, headers);
     res.end(content);
   });
 });
 
+process.on('SIGINT', () => { termManager.closeAll(); cliRunner.stopAll(); process.exit(0); });
+process.on('SIGTERM', () => { termManager.closeAll(); cliRunner.stopAll(); process.exit(0); });
+process.on('exit', () => { termManager.closeAll(); cliRunner.stopAll(); });
+
 const watcher = new TranscriptWatcher(handleTranscriptEvent);
 watcher.start();
+const agyWatcher = new AgyTranscriptWatcher(handleTranscriptEvent);
+agyWatcher.start();
 
 server.listen(PORT, HOST, () => {
   console.log(`\n  [Agent Virtual Office] running at http://${HOST}:${PORT}`);
