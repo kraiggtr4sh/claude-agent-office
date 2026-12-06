@@ -206,14 +206,30 @@ export class CliRunner {
     this.recordEvent(st, { kind: 'user', text: cleanPrompt });
 
     // Build strict fixed-flag argv array (shell: false — prompt is a single safe argument)
+    // Non-interactive print mode cannot answer interactive permission prompts, so auto-approve tools.
     const args = [];
     if (key === 'agy') {
-      args.push('-p', cleanPrompt, '--output-format', 'stream-json', '--print-timeout', '300s');
+      args.push(
+        '-p',
+        cleanPrompt,
+        '--dangerously-skip-permissions',
+        '--output-format',
+        'stream-json',
+        '--print-timeout',
+        '300s',
+      );
       if (st.conversationId) {
         args.push('--conversation', st.conversationId);
       }
     } else {
-      args.push('-p', cleanPrompt, '--output-format', 'stream-json', '--verbose');
+      args.push(
+        '-p',
+        cleanPrompt,
+        '--dangerously-skip-permissions',
+        '--output-format',
+        'stream-json',
+        '--verbose',
+      );
       if (st.conversationId) {
         args.push('--resume', st.conversationId);
       }
