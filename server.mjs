@@ -190,34 +190,82 @@ let demoRunning = false;
 let demoInterval = null;
 let demoCounter = 0;
 
-// Permanent resident Lead agent so Makise Kurisu is ALWAYS the first agent and ALWAYS visible
+// Permanent Future Gadget Lab residents (Makise Kurisu, Okabe Rintaro, Itaru "Daru" Hashida)
 const RESIDENT_KURISU_ID = 'resident-kurisu';
+const RESIDENT_OKABE_ID = 'resident-okabe';
+const RESIDENT_DARU_ID = 'resident-daru';
 function ensureResidentKurisu() {
-  if (agents.has(RESIDENT_KURISU_ID)) return agents.get(RESIDENT_KURISU_ID);
   const now = Date.now();
-  const kurisu = {
-    id: RESIDENT_KURISU_ID,
-    sessionId: RESIDENT_KURISU_ID,
-    parentId: null,
-    name: 'Makise Kurisu',
-    role: 'lead',
-    provider: 'all',
-    project: 'agent-office',
-    model: '',
-    status: 'idle',
-    tool: '',
-    detail: 'Ready in office',
-    avatarIndex: 0,
-    deskSlot: null,
-    startedAt: 0,
-    lastActiveAt: now,
-    history: [],
-    isDemo: false,
-    isResident: true,
-    source: 'resident',
-  };
-  agents.set(RESIDENT_KURISU_ID, kurisu);
-  return kurisu;
+  if (!agents.has(RESIDENT_KURISU_ID)) {
+    agents.set(RESIDENT_KURISU_ID, {
+      id: RESIDENT_KURISU_ID,
+      sessionId: RESIDENT_KURISU_ID,
+      parentId: null,
+      name: 'Makise Kurisu',
+      role: 'lead',
+      provider: 'all',
+      project: 'future-gadget-lab',
+      model: '',
+      status: 'idle',
+      tool: '',
+      detail: 'Ready in Future Gadget Lab',
+      avatarIndex: 0,
+      deskSlot: null,
+      startedAt: 0,
+      lastActiveAt: now,
+      history: [],
+      isDemo: false,
+      isResident: true,
+      source: 'resident',
+    });
+  }
+  if (!agents.has(RESIDENT_OKABE_ID)) {
+    agents.set(RESIDENT_OKABE_ID, {
+      id: RESIDENT_OKABE_ID,
+      sessionId: RESIDENT_OKABE_ID,
+      parentId: null,
+      name: 'Okabe Rintaro',
+      role: 'lab_okabe',
+      provider: 'all',
+      project: 'future-gadget-lab',
+      model: '',
+      status: 'reading',
+      tool: 'PhoneWave',
+      detail: 'El Psy Kongroo...',
+      avatarIndex: 6,
+      deskSlot: null,
+      startedAt: 1,
+      lastActiveAt: now,
+      history: [],
+      isDemo: false,
+      isResident: true,
+      source: 'resident',
+    });
+  }
+  if (!agents.has(RESIDENT_DARU_ID)) {
+    agents.set(RESIDENT_DARU_ID, {
+      id: RESIDENT_DARU_ID,
+      sessionId: RESIDENT_DARU_ID,
+      parentId: null,
+      name: 'Itaru "Daru" Hashida',
+      role: 'lab_daru',
+      provider: 'all',
+      project: 'future-gadget-lab',
+      model: '',
+      status: 'coding',
+      tool: 'X68000',
+      detail: 'Hacking SERN (X68000)',
+      avatarIndex: 7,
+      deskSlot: null,
+      startedAt: 2,
+      lastActiveAt: now,
+      history: [],
+      isDemo: false,
+      isResident: true,
+      source: 'resident',
+    });
+  }
+  return agents.get(RESIDENT_KURISU_ID);
 }
 ensureResidentKurisu();
 
@@ -311,7 +359,7 @@ function pushCollab({ fromId, toId, type = 'handoff', label = 'SYNC', note = '' 
 }
 
 function isKurisuLead(agent) {
-  return Boolean(agent && (agent.avatarIndex === 0 || agent.role === 'lead' || agent.isResident));
+  return Boolean(agent && (agent.avatarIndex === 0 || agent.role === 'lead' || agent.id === RESIDENT_KURISU_ID));
 }
 
 function getSnapshot() {

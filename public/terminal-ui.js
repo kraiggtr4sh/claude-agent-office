@@ -242,6 +242,18 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
           appendCliEventNode(item);
           if (cliState[provider].running) setBusyIndicator(true);
         }
+        // Auto-shift to Steins;Gate 0 Beta Worldline (1.130205) when built-in CLI hits quota/rate limit!
+        if (item.kind === 'error' && /quota|rate.?limit|429|resource.?exhausted|usage.?limit|limit.?reached|too many requests|credit balance|overloaded/i.test(item.text || '')) {
+          fetch('/api/worldline', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              worldline: 'sg0',
+              manual: false,
+              reason: `${(item.provider || 'CLI').toUpperCase()} quota exhausted — Beta Worldline 1.130205`,
+            }),
+          }).catch(() => {});
+        }
       } catch {}
     });
 

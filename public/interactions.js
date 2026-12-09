@@ -54,6 +54,61 @@ const HUDDLE_DIALOGUES = [
   ['Design review', 'Feels super cozy', 'Ship tonight!'],
 ];
 
+const LAB_DIALOGUES = [
+  ['Christina! PhoneWave!', 'Stop calling me that!', 'Check the gel-nana!'],
+  ['SERN firewall open!', 'Nice hack, Daru!', 'El Psy Kongroo!'],
+  ['1.048596% stable?', 'Reading looks steady', 'Keep logging it'],
+  ['Dr Pepper refill?', 'Only for intellectuals', 'Leave me one too'],
+  ['IBN 5100 connected?', 'Wired to X68000!', 'Running decode now'],
+  ['Time-leap spec?', 'Check the whiteboard', 'Almost calibrated!'],
+  ['The Organization!', 'You are muttering again', 'Fwahaha! Watch closely!'],
+  ['@channel meme?', 'I am NOT a @channeler!', 'Sure, Assistant~'],
+  ['Microwave timer?', '120 seconds, reverse!', 'Watch the banana!'],
+  ['Found Metal Upa?', 'Gleaming on the shelf!', 'Worth 10,000 yen!'],
+];
+
+const LAB_ZERO_DIALOGUES = [
+  ['Amadeus... quota is zero.', 'You look tired, Okabe.', 'I am fine... really.'],
+  ['1.130205%... still snowing.', 'Okarin, take a breather.', 'Hououin Kyouma is gone.'],
+  ['Patching fallback rig...', 'Thanks, Daru.', 'We will reach Steins Gate.'],
+  ['[Kurisu]: Still awake?', 'Waiting for quota reset.', 'Get some rest, Okabe.'],
+  ['PhoneWave is unplugged.', 'Best to leave it dark.', 'For now, yeah...'],
+  ['Operation Skuld notes?', 'On the whiteboard.', 'One day we shift back.'],
+  ['Dr Pepper is cold...', 'Want a warm coffee?', 'No... just snow today.'],
+  ['SERN logs are quiet.', 'Even the β line sleeps.', 'Stay sharp, Daru.'],
+  ['[Kurisu]: Talk to me?', 'Just checking the meter.', '1.130205% holds steady.'],
+  ['Quota will return soon.', 'Until then, we wait.', 'Hang in there, Okarin.'],
+];
+
+const LAB_HUDDLE_DIALOGUES = [
+  ['Round Table open!', 'Agenda: PhoneWave!', 'IBN 5100 is ready!'],
+  ['Operation Skuld!', 'Stop naming things!', 'Daru, log the data!'],
+  ['D-Mail test #42!', 'Verify Kerr math!', 'Powering X68000!'],
+];
+
+const LAB_ZERO_HUDDLE_DIALOGUES = [
+  ['Beta line briefing...', 'Patching Amadeus...', 'Hold until quota resets.'],
+  ['1.130205% status?', '[Kurisu]: Online.', 'Building time machine...'],
+  ['Do not give up, Okarin.', 'I know, Daru...', '[Kurisu]: We are here.'],
+];
+
+const LAB_CHAT_PAIRS = [
+  { a: { x: 2, y: 4, facing: 'right', seated: true },  b: { x: 3, y: 4, facing: 'left', seated: true },  kind: 'chat' },
+  { a: { x: 6, y: 6, facing: 'right', seated: false }, b: { x: 7, y: 6, facing: 'left', seated: false }, kind: 'sync' },
+  { a: { x: 6, y: 3, facing: 'right', seated: false }, b: { x: 8, y: 3, facing: 'left', seated: false }, kind: 'sync' },
+];
+
+function isLabMember(ent) {
+  return Boolean(ent && (
+    ent.avatarIndex === 0
+    || ent.avatarIndex === 6
+    || ent.avatarIndex === 7
+    || ent.role === 'lead'
+    || ent.role === 'lab_okabe'
+    || ent.role === 'lab_daru'
+  ));
+}
+
 // Cozy lounge face-to-face pairs (all verified walkable tiles in Coffee Lounge)
 const LOUNGE_CHAT_PAIRS = [
   { a: { x: 24, y: 15, facing: 'right', seated: false }, b: { x: 26, y: 15, facing: 'left', seated: false }, kind: 'coffee' },
@@ -111,6 +166,11 @@ export class InteractionDirector {
     this.nextId = 1;
     this.directorTimer = 2.5;
     this.lastT = 0;
+    this.worldline = 'sg';
+  }
+
+  setWorldline(wl) {
+    this.worldline = wl === 'sg0' ? 'sg0' : 'sg';
   }
 
   emitChat(payload) {
@@ -354,6 +414,10 @@ export class InteractionDirector {
   }
 
   startDeskVisit(visitor, host, entities, t, playAudio) {
+    // Keep Future Gadget Lab residents (Kurisu, Okabe, Daru) inside the Future Gadget Lab
+    // and prevent non-lab agents from intruding on Kurisu's exclusive lab workspace.
+    if (isLabMember(visitor) !== isLabMember(host)) return false;
+
     const hostTx = Math.floor(host.x / TILE);
     const hostTy = Math.floor(host.y / TILE);
     const occupied = new Set();
@@ -366,7 +430,9 @@ export class InteractionDirector {
     if (!spot) return false;
 
     const id = `inter-${this.nextId++}`;
-    const pool = DESK_REVIEW_DIALOGUES[host.status] || DESK_REVIEW_DIALOGUES.default;
+    const pool = isLabMember(host)
+      ? (this.worldline === 'sg0' ? LAB_ZERO_DIALOGUES : LAB_DIALOGUES)
+      : (DESK_REVIEW_DIALOGUES[host.status] || DESK_REVIEW_DIALOGUES.default);
     const lines = pick(pool);
 
     const inter = {
@@ -405,9 +471,19 @@ export class InteractionDirector {
   }
 
   startLoungeChat(a, b, entities, t, playAudio) {
-    const pair = pick(LOUNGE_CHAT_PAIRS);
+    const aLab = isLabMember(a);
+    const bLab = isLabMember(b);
+    if (aLab !== bLab) return false;
+
+    const bothLab = aLab && bLab;
+    const pair = pick(bothLab ? LAB_CHAT_PAIRS : LOUNGE_CHAT_PAIRS);
     const id = `inter-${this.nextId++}`;
-    const lines = pick(LOUNGE_DIALOGUES);
+    const lines = pick(
+      bothLab
+        ? (this.worldline === 'sg0' ? LAB_ZERO_DIALOGUES : LAB_DIALOGUES)
+        : LOUNGE_DIALOGUES,
+    );
+    const zone = bothLab ? 'architect' : 'lounge';
 
     const inter = {
       id,
@@ -436,7 +512,7 @@ export class InteractionDirector {
       ty: pair.a.y,
       facing: pair.a.facing,
       seated: pair.a.seated,
-      zone: 'lounge',
+      zone,
       deskId: null,
     });
     this.setEntityTarget(b, {
@@ -444,7 +520,7 @@ export class InteractionDirector {
       ty: pair.b.y,
       facing: pair.b.facing,
       seated: pair.b.seated,
-      zone: 'lounge',
+      zone,
       deskId: null,
     });
     return true;
@@ -452,9 +528,14 @@ export class InteractionDirector {
 
   startHuddle(group, entities, t, playAudio) {
     if (group.length < 2) return false;
+    const allLab = group.every((g) => isLabMember(g));
     const spots = ZONES.architectSpots;
     const id = `inter-${this.nextId++}`;
-    const lines = pick(HUDDLE_DIALOGUES);
+    const lines = pick(
+      allLab
+        ? (this.worldline === 'sg0' ? LAB_ZERO_HUDDLE_DIALOGUES : LAB_HUDDLE_DIALOGUES)
+        : HUDDLE_DIALOGUES,
+    );
 
     const inter = {
       id,
@@ -492,6 +573,97 @@ export class InteractionDirector {
       }
     }
     return true;
+  }
+
+  triggerLabRoundTable(entities, t, playAudio) {
+    const labMembers = [...entities.values()].filter((e) => isLabMember(e) && e.status !== 'leaving');
+    if (labMembers.length < 2) return false;
+    for (const m of labMembers) this.endInteractionFor(m.id, entities);
+    return this.startHuddle(labMembers.slice(0, 3), entities, t, playAudio);
+  }
+
+  triggerLabPropReaction(propType, entities, t, playAudio) {
+    const list = [...entities.values()];
+    const kurisu = list.find((e) => e.avatarIndex === 0 || e.id === 'resident-kurisu');
+    const okabe = list.find((e) => e.avatarIndex === 6 || e.id === 'resident-okabe');
+    const daru = list.find((e) => e.avatarIndex === 7 || e.id === 'resident-daru');
+    const isZero = this.worldline === 'sg0';
+
+    if (propType === 'phonewave_bench') {
+      if (isZero) {
+        if (okabe) {
+          okabe.socialBubble = { text: 'It is unplugged on β...', style: 'chat', until: t + 3.0 };
+          this.emitChat({ kind: 'message', agent: okabe, text: 'The PhoneWave stays off on 1.130205%. Not again.', tag: 'TEAM' });
+        }
+        if (kurisu) {
+          setTimeout(() => {
+            kurisu.socialBubble = { text: '[Amadeus]: Good call, Okabe.', style: 'sync', until: t + 4.8 };
+            this.emitChat({ kind: 'message', agent: kurisu, mention: 'Okabe', text: '[Amadeus] Probably for the best on this worldline.', tag: 'TEAM' });
+          }, 900);
+        }
+      } else {
+        if (okabe) {
+          okabe.socialBubble = { text: 'D-MAIL SENT! Fwahaha!', style: 'huddle', until: t + 3.0 };
+          okabe.waveUntil = t + 1.0;
+          this.emitChat({ kind: 'message', agent: okabe, mention: 'Makise', text: 'PhoneWave (Name Subject to Change) fired! Gel-nana confirmed!', tag: 'HANDOFF' });
+        }
+        if (kurisu) {
+          setTimeout(() => {
+            kurisu.socialBubble = { text: 'Another gel-nana?!', style: 'review', until: t + 5.0 };
+            this.emitChat({ kind: 'message', agent: kurisu, mention: 'Okabe', text: 'You turned my bananas into green jelly again!', tag: 'PAIR' });
+          }, 850);
+        }
+        if (daru && okabe) this.renderer.spawnPacket(daru, okabe, 'sync', 'D-MAIL');
+      }
+      return true;
+    }
+
+    if (propType === 'lab_crt_fridge') {
+      const drinker = okabe || kurisu;
+      if (drinker) {
+        drinker.socialBubble = {
+          text: isZero ? 'Warm Dr Pepper... sigh.' : 'Ah! Intellectual drink!',
+          style: 'chat',
+          until: t + 2.8,
+        };
+        this.emitChat({
+          kind: 'message',
+          agent: drinker,
+          text: isZero
+            ? 'Grabbed a Dr Pepper from the fridge. Even the Braun CRT only has winter news.'
+            : 'Popped a fresh Dr Pepper from the lab fridge and flipped Mr. Braun\'s CRT channel!',
+          tag: 'CAFE',
+        });
+      }
+      if (playAudio) this.sfx.bloop();
+      return true;
+    }
+
+    if (propType === 'lab_whiteboard') {
+      return this.triggerLabRoundTable(entities, t, playAudio);
+    }
+
+    if (propType === 'lab_shelf') {
+      const speaker = daru || okabe;
+      if (speaker) {
+        speaker.socialBubble = {
+          text: isZero ? 'Spare lab coat...' : 'Shiny Metal Upa!',
+          style: 'chat',
+          until: t + 2.8,
+        };
+        this.emitChat({
+          kind: 'message',
+          agent: speaker,
+          text: isZero
+            ? 'Okabe hung his white lab coat on the rack... waiting for the Steins Gate worldline.'
+            : 'Checked the Future Gadget shelf — Metal Upa is gleaming and Bit Particle Gun works!',
+          tag: 'TEAM',
+        });
+      }
+      if (playAudio) this.sfx.coin();
+      return true;
+    }
+    return false;
   }
 
   // Main per-frame update called from tick()

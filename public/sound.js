@@ -78,6 +78,30 @@ class SoundEngine {
     this.playNote(987.77, 0.05, 'square', 0.035, 0);
     this.playNote(1318.5, 0.11, 'square', 0.035, 0.055);
   }
+
+  readingSteiner(toBeta = true) {
+    if (!this.enabled) return;
+    this.ensureCtx();
+    if (!this.ctx) return;
+    // Iconic descending/ascending Reading Steiner synth shimmer + Nixie lock click
+    const notes = toBeta
+      ? [659.25, 587.33, 493.88, 392.0, 293.66, 220.0]
+      : [293.66, 392.0, 493.88, 587.33, 659.25, 880.0];
+    notes.forEach((f, i) => {
+      this.playNote(f, 0.14, 'sawtooth', 0.032, i * 0.065);
+      this.playNote(f * 1.5, 0.09, 'sine', 0.025, i * 0.065 + 0.02);
+    });
+  }
+
+  phoneWave() {
+    if (!this.enabled) return;
+    this.ensureCtx();
+    if (!this.ctx) return;
+    this.playNote(146.83, 0.22, 'sawtooth', 0.035, 0);
+    this.playNote(293.66, 0.16, 'triangle', 0.04, 0.08);
+    this.playNote(587.33, 0.14, 'square', 0.03, 0.18);
+    this.playNote(1174.66, 0.18, 'sine', 0.035, 0.28);
+  }
 }
 
 export const sfx = new SoundEngine();

@@ -96,6 +96,7 @@ pub async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/aquarium", get(get_aquarium))
         .route("/api/aquarium/save", post(post_aquarium_save))
         .route("/api/hook", post(post_hook))
+        .route("/api/worldline", post(post_worldline))
         .route("/api/demo/toggle", post(post_demo_toggle))
         .route("/api/demo/spawn", post(post_demo_spawn))
         .route("/api/clear-demo", post(post_clear_demo))
@@ -299,6 +300,29 @@ async fn post_hook(State(state): State<Arc<AppState>>, body: String) -> Response
     let parsed: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
     state.hub.handle_hook_payload(parsed);
     json_response(StatusCode::OK, json!({ "ok": true }), false, false)
+}
+
+async fn post_worldline(State(state): State<Arc<AppState>>, body: String) -> Response {
+    let parsed: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
+    let target = parsed
+        .get("worldline")
+        .and_then(|v| v.as_str())
+        .unwrap_or("toggle");
+    let manual = parsed
+        .get("manual")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let reason = parsed
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let snap = state.hub.set_worldline(target, manual, reason);
+    json_response(
+        StatusCode::OK,
+        json!({ "ok": true, "worldline": snap.worldline, "divergence": snap.divergence }),
+        false,
+        false,
+    )
 }
 
 async fn post_demo_toggle(State(state): State<Arc<AppState>>) -> Response {

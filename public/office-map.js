@@ -9,26 +9,26 @@ export const WORLD_H = ROWS * TILE; // 352
 
 // Room bounds (used by renderer for distinct floors, room lighting & wall plaques)
 export const ROOMS = [
-  { id: 'architect', label: 'DESIGN LOFT',   accent: '#ffbd59', x: 1,  y: 3,  w: 10, h: 7, floor: 'walnut' },
-  { id: 'research',  label: 'LIBRARY NOOK',  accent: '#7bd389', x: 12, y: 3,  w: 9,  h: 7, floor: 'sage' },
-  { id: 'devops',    label: 'BUILD BENCH',   accent: '#ff9b5e', x: 22, y: 3,  w: 13, h: 7, floor: 'slate' },
-  { id: 'coding',    label: 'INDIE STUDIO',  accent: '#8ee6a8', x: 1,  y: 12, w: 10, h: 9, floor: 'cyber' },
-  { id: 'qa',        label: 'PLAYTEST LAB',  accent: '#f28599', x: 12, y: 12, w: 7,  h: 9, floor: 'lab' },
-  { id: 'foyer',     label: 'ENTRANCE',      accent: '#cbb5a3', x: 20, y: 12, w: 2,  h: 9, floor: 'corridor' },
-  { id: 'lounge',    label: 'CAFE & ARCADE', accent: '#e8b074', x: 23, y: 12, w: 12, h: 9, floor: 'lounge' },
+  { id: 'architect', label: 'FUTURE GADGET LAB', accent: '#ff944d', x: 1,  y: 3,  w: 12, h: 7, floor: 'sg_lab' },
+  { id: 'research',  label: 'LIBRARY NOOK',      accent: '#7bd389', x: 14, y: 3,  w: 8,  h: 7, floor: 'sage' },
+  { id: 'devops',    label: 'BUILD BENCH',       accent: '#ff9b5e', x: 23, y: 3,  w: 12, h: 7, floor: 'slate' },
+  { id: 'coding',    label: 'INDIE STUDIO',      accent: '#8ee6a8', x: 1,  y: 12, w: 10, h: 9, floor: 'cyber' },
+  { id: 'qa',        label: 'PLAYTEST LAB',      accent: '#f28599', x: 12, y: 12, w: 7,  h: 9, floor: 'lab' },
+  { id: 'foyer',     label: 'ENTRANCE',          accent: '#cbb5a3', x: 20, y: 12, w: 2,  h: 9, floor: 'corridor' },
+  { id: 'lounge',    label: 'CAFE & ARCADE',     accent: '#e8b074', x: 23, y: 12, w: 12, h: 9, floor: 'lounge' },
 ];
 
 // Interior partition wall segments (tile rectangles, solid for collision)
 export const PARTITION_WALLS = [
-  // Top-row vertical walls separating Architect | Research | DevOps
-  { x: 11, y: 3, w: 1, h: 7, orient: 'v' },
-  { x: 21, y: 3, w: 1, h: 7, orient: 'v' },
+  // Top-row vertical walls separating Future Gadget Lab | Library Nook | Build Bench
+  { x: 13, y: 3, w: 1, h: 7, orient: 'v' },
+  { x: 22, y: 3, w: 1, h: 7, orient: 'v' },
 
   // Horizontal north corridor wall (y = 10) with 3-tile doorways into each top wing
-  { x: 1,  y: 10, w: 4, h: 1, orient: 'h' },  // Architect south-left (doorway: 5..7)
-  { x: 8,  y: 10, w: 6, h: 1, orient: 'h' },  // Architect south-right + Research south-left (doorway: 14..16)
-  { x: 17, y: 10, w: 7, h: 1, orient: 'h' },  // Research south-right + DevOps south-left (doorway: 24..26)
-  { x: 27, y: 10, w: 8, h: 1, orient: 'h' },  // DevOps south-right (to x=34)
+  { x: 1,  y: 10, w: 5, h: 1, orient: 'h' },  // Future Gadget Lab south-left (doorway: 6..8)
+  { x: 9,  y: 10, w: 7, h: 1, orient: 'h' },  // Lab south-right + Library south-left (doorway: 16..18)
+  { x: 19, y: 10, w: 6, h: 1, orient: 'h' },  // Library south-right + Build Bench south-left (doorway: 25..27)
+  { x: 28, y: 10, w: 7, h: 1, orient: 'h' },  // Build Bench south-right (to x=34)
 
   // Bottom-row vertical walls separating Coding | QA | Foyer | Cafe & Arcade Lounge
   { x: 11, y: 12, w: 1, h: 9, orient: 'v' },
@@ -50,33 +50,54 @@ export const ZONES = {
 
   // Role-specific workstations (every desk belongs to a wing & role)
   desks: [
-    { id: 'lead-0',    role: 'lead',     room: 'architect', x: 2,  y: 6,  chair: { x: 3,  y: 8  }, facing: 'up', deskType: 'exec_desk' },
-    { id: 'explore-0', role: 'explore',  room: 'research',  x: 14, y: 6,  chair: { x: 15, y: 8  }, facing: 'up', deskType: 'research_desk' },
-    { id: 'devops-0',  role: 'devops',   room: 'devops',    x: 24, y: 6,  chair: { x: 25, y: 8  }, facing: 'up', deskType: 'ops_console' },
+    { id: 'lead-0',    role: 'lead',     room: 'architect', x: 2,  y: 7,  chair: { x: 3,  y: 9  }, facing: 'up', deskType: 'kurisu_desk' },
+    { id: 'daru-0',    role: 'lab_daru', room: 'architect', x: 10, y: 3,  chair: { x: 11, y: 5  }, facing: 'up', deskType: 'daru_desk' },
+    { id: 'explore-0', role: 'explore',  room: 'research',  x: 16, y: 6,  chair: { x: 17, y: 8  }, facing: 'up', deskType: 'research_desk' },
+    { id: 'devops-0',  role: 'devops',   room: 'devops',    x: 25, y: 6,  chair: { x: 26, y: 8  }, facing: 'up', deskType: 'ops_console' },
     { id: 'coder-0',   role: 'coder',    room: 'coding',    x: 2,  y: 14, chair: { x: 3,  y: 16 }, facing: 'up', deskType: 'coding_desk' },
     { id: 'coder-1',   role: 'coder',    room: 'coding',    x: 7,  y: 14, chair: { x: 8,  y: 16 }, facing: 'up', deskType: 'coding_desk' },
     { id: 'qa-0',      role: 'reviewer', room: 'qa',        x: 13, y: 14, chair: { x: 14, y: 16 }, facing: 'up', deskType: 'qa_bench' },
   ],
 
-  // Role-specific interactive activity spots inside each wing
+  // Future Gadget Lab (Room #001) interactive spots — Kurisu, Okabe & Daru
   architectSpots: [
-    { x: 7, y: 7, facing: 'up' },   // Blueprint drafting table
-    { x: 8, y: 7, facing: 'up' },
-    { x: 6, y: 4, facing: 'up' },   // Architecture whiteboard
-    { x: 8, y: 4, facing: 'up' },
+    { x: 6, y: 6, facing: 'up',   activity: 'phonewave' },  // PhoneWave (Name Subject to Change) workbench
+    { x: 7, y: 6, facing: 'up',   activity: 'phonewave' },  // IBN 5100 / PhoneWave controls
+    { x: 6, y: 3, facing: 'up',   activity: 'whiteboard' }, // Worldline divergence whiteboard
+    { x: 8, y: 3, facing: 'up',   activity: 'whiteboard' }, // SERN / Attractor field diagram
+  ],
+
+  labSofaSpots: [
+    { x: 2, y: 4, facing: 'down', activity: 'sofa' },       // Iconic orange Future Gadget Lab sofa (Kurisu / Okabe)
+    { x: 3, y: 4, facing: 'down', activity: 'sofa' },       // Orange sofa right cushion
+  ],
+
+  okabeSpots: [
+    { x: 7, y: 6, facing: 'up',    activity: 'phonewave',  detail: 'Testing PhoneWave (temp)' },
+    { x: 6, y: 3, facing: 'up',    activity: 'whiteboard', detail: 'Mapping α worldline' },
+    { x: 4, y: 3, facing: 'up',    activity: 'window',     detail: 'El Psy Kongroo...' },
+    { x: 2, y: 4, facing: 'down',  activity: 'sofa',       detail: 'Dr Pepper break' },
+    { x: 2, y: 6, facing: 'up',    activity: 'divergence', detail: 'Checking Divergence Meter' },
+    { x: 10, y: 8, facing: 'right', activity: 'shelf',     detail: 'Inspecting Future Gadgets' },
+  ],
+
+  daruSpots: [
+    { x: 11, y: 5, facing: 'up',    activity: 'hack',      detail: 'Hacking SERN (X68000)' },
+    { x: 8,  y: 6, facing: 'up',    activity: 'phonewave', detail: 'Wiring IBN 5100' },
+    { x: 10, y: 8, facing: 'right', activity: 'shelf',     detail: 'Grabbing spare parts' },
   ],
 
   researchSpots: [
-    { x: 13, y: 5, facing: 'up' },    // Left archive bookshelf
-    { x: 18, y: 5, facing: 'up' },    // Right archive bookshelf
-    { x: 16, y: 4, facing: 'up' },    // Clue corkboard
-    { x: 18, y: 8, facing: 'right' }, // Filing cabinet
+    { x: 15, y: 5, facing: 'up' },    // Left archive bookshelf
+    { x: 19, y: 5, facing: 'up' },    // Right archive bookshelf
+    { x: 17, y: 4, facing: 'up' },    // Clue corkboard
+    { x: 19, y: 8, facing: 'right' }, // Filing cabinet
   ],
 
   devopsSpots: [
-    { x: 23, y: 5, facing: 'up' },    // Server rack 1
-    { x: 26, y: 5, facing: 'up' },    // Server rack 2
-    { x: 29, y: 5, facing: 'up' },    // Server rack 3
+    { x: 24, y: 5, facing: 'up' },    // Server rack 1
+    { x: 27, y: 5, facing: 'up' },    // Server rack 2
+    { x: 30, y: 5, facing: 'up' },    // Server rack 3
     { x: 32, y: 5, facing: 'right' }, // Right server rack
     { x: 32, y: 8, facing: 'right' }, // Patch / UPS rack
   ],
@@ -104,25 +125,27 @@ export const ZONES = {
 
 // All furniture placed per wing (solid = blocks pathfinding)
 export const FURNITURE = [
-  // === WING 1: ARCHITECT / LEAD SUITE (x=1..10, y=3..9) ===
-  { type: 'whiteboard',      x: 5,  y: 1, w: 5, h: 2, solid: false, wallMounted: true },
-  { type: 'bookshelf',       x: 1,  y: 3, w: 2, h: 2, solid: true },
-  { type: 'plant',           x: 10, y: 3, w: 1, h: 2, solid: true },
-  { type: 'blueprint_table', x: 7,  y: 5, w: 3, h: 2, solid: true },
+  // === WING 1: STEINS;GATE FUTURE GADGET LABORATORY — ROOM #001 (x=1..12, y=3..9) ===
+  { type: 'lab_whiteboard',   x: 5,  y: 1, w: 5, h: 2, solid: false, wallMounted: true },
+  { type: 'lab_sofa',         x: 1,  y: 3, w: 3, h: 2, solid: false },
+  { type: 'lab_coffee_table', x: 1,  y: 5, w: 3, h: 1, solid: true },
+  { type: 'lab_crt_fridge',   x: 1,  y: 7, w: 1, h: 2, solid: true },
+  { type: 'phonewave_bench',  x: 6,  y: 4, w: 3, h: 2, solid: true },
+  { type: 'lab_shelf',        x: 11, y: 7, w: 2, h: 2, solid: true },
 
-  // === WING 2: EXPLORE / RESEARCH LAB (x=12..20, y=3..9) ===
-  { type: 'corkboard',       x: 14, y: 1, w: 5, h: 2, solid: false, wallMounted: true },
-  { type: 'bookshelf',       x: 12, y: 3, w: 2, h: 2, solid: true },
-  { type: 'bookshelf',       x: 19, y: 3, w: 2, h: 2, solid: true },
-  { type: 'filing_cabinet',  x: 19, y: 7, w: 2, h: 2, solid: true },
+  // === WING 2: EXPLORE / RESEARCH LAB (x=14..21, y=3..9) ===
+  { type: 'corkboard',        x: 15, y: 1, w: 5, h: 2, solid: false, wallMounted: true },
+  { type: 'bookshelf',        x: 14, y: 3, w: 2, h: 2, solid: true },
+  { type: 'bookshelf',        x: 20, y: 3, w: 2, h: 2, solid: true },
+  { type: 'filing_cabinet',   x: 20, y: 7, w: 2, h: 2, solid: true },
 
-  // === WING 3: DEVOPS / SERVER BUNKER (x=22..34, y=3..9) ===
-  { type: 'telemetry_wall',  x: 25, y: 1, w: 5, h: 2, solid: false, wallMounted: true },
-  { type: 'server_rack',     x: 22, y: 3, w: 2, h: 2, solid: true },
-  { type: 'server_rack',     x: 25, y: 3, w: 2, h: 2, solid: true },
-  { type: 'server_rack',     x: 28, y: 3, w: 2, h: 2, solid: true },
-  { type: 'server_rack',     x: 33, y: 4, w: 2, h: 2, solid: true },
-  { type: 'ups_rack',        x: 33, y: 7, w: 2, h: 2, solid: true },
+  // === WING 3: DEVOPS / SERVER BUNKER (x=23..34, y=3..9) ===
+  { type: 'telemetry_wall',   x: 26, y: 1, w: 5, h: 2, solid: false, wallMounted: true },
+  { type: 'server_rack',      x: 23, y: 3, w: 2, h: 2, solid: true },
+  { type: 'server_rack',      x: 26, y: 3, w: 2, h: 2, solid: true },
+  { type: 'server_rack',      x: 29, y: 3, w: 2, h: 2, solid: true },
+  { type: 'server_rack',      x: 33, y: 4, w: 2, h: 2, solid: true },
+  { type: 'ups_rack',         x: 33, y: 7, w: 2, h: 2, solid: true },
 
   // === WING 4: CODING STUDIO (x=1..10, y=12..20) ===
   { type: 'mini_fridge',     x: 1,  y: 13, w: 1, h: 2, solid: true },
@@ -200,6 +223,9 @@ export function createCollisionGrid() {
   for (const d of ZONES.desks) grid[d.chair.y][d.chair.x] = false;
   for (const s of [
     ...ZONES.architectSpots,
+    ...ZONES.labSofaSpots,
+    ...ZONES.okabeSpots,
+    ...ZONES.daruSpots,
     ...ZONES.researchSpots,
     ...ZONES.devopsSpots,
     ...ZONES.qaSpots,

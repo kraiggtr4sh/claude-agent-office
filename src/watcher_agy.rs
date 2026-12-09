@@ -3,7 +3,7 @@
 // Polls Antigravity CLI, Antigravity 2.0 App, and Antigravity IDE brain transcripts to sync live sessions.
 
 use crate::agy_adapter::map_agy_tool;
-use crate::state::{OfficeHub, TranscriptEvent};
+use crate::state::{is_quota_error_text, OfficeHub, TranscriptEvent};
 use crate::util::{home_dir, mtime_ms, now_ms, parse_iso_ms, path_basename, summarize_tool_input, truncate_chars};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -219,6 +219,33 @@ impl AgyWatcher {
             .get("model")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
+
+        // Detect quota / rate-limit errors in AGY transcripts -> auto-shift to Steins;Gate 0 Beta Worldline!
+        let err_text = map
+            .get("error")
+            .and_then(|v| v.as_str().map(|s| s.to_string()).or_else(|| Some(v.to_string())))
+            .or_else(|| map.get("short_error").and_then(|v| v.as_str().map(|s| s.to_string())))
+            .unwrap_or_default();
+        let content_str = map.get("content").and_then(|v| v.as_str()).unwrap_or("");
+        let kind_str = map.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        if (!err_text.is_empty() && is_quota_error_text(&err_text))
+            || (kind_str.contains("ERROR") && is_quota_error_text(content_str))
+        {
+            self.hub.handle_transcript_event(TranscriptEvent {
+                provider: "agy".to_string(),
+                kind: "quota_exhausted".to_string(),
+                session_id: session_id.to_string(),
+                agent_id: None,
+                project: project.clone(),
+                model: model.clone(),
+                tool: None,
+                detail: Some("AGY quota exhausted — Beta Worldline 1.130205".to_string()),
+                subagent_type: None,
+                ts,
+                is_replay,
+            });
+            return;
+        }
 
         match map.get("type").and_then(|v| v.as_str()) {
             Some("USER_INPUT") => {

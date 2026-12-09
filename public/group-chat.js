@@ -3,14 +3,16 @@
 // live typing indicator, @mention highlighting, and interactive user -> agent replies.
 
 const ROLE_META = {
-  lead:     { label: 'LEAD',   color: '#ffbd59' },
-  plan:     { label: 'PLAN',   color: '#c89bff' },
-  coder:    { label: 'CODER',  color: '#64e38c' },
-  explore:  { label: 'SCOUT',  color: '#5ce1e6' },
-  devops:   { label: 'OPS',    color: '#ff9b5e' },
-  reviewer: { label: 'QA',     color: '#f28599' },
-  subagent: { label: 'AGENT',  color: '#b8a8ff' },
-  user:     { label: 'YOU',    color: '#ffe082' },
+  lead:      { label: 'LAB 004', color: '#ffbd59' },
+  lab_okabe: { label: 'LAB 001', color: '#ff944d' },
+  lab_daru:  { label: 'LAB 003', color: '#7bd389' },
+  plan:      { label: 'PLAN',    color: '#c89bff' },
+  coder:     { label: 'CODER',   color: '#64e38c' },
+  explore:   { label: 'SCOUT',   color: '#5ce1e6' },
+  devops:    { label: 'OPS',     color: '#ff9b5e' },
+  reviewer:  { label: 'QA',      color: '#f28599' },
+  subagent:  { label: 'AGENT',   color: '#b8a8ff' },
+  user:      { label: 'YOU',     color: '#ffe082' },
 };
 
 const TAG_STYLE = {
@@ -58,6 +60,44 @@ const AMBIENT_THREADS = [
     lines: [
       (a, b) => `All checks green on my end, zero warnings.`,
       (a, b) => `Love to see it @${firstWord(a.name)} — ready to ship!`,
+    ],
+  },
+  {
+    tag: 'TEAM',
+    lines: [
+      (a, b) => `PhoneWave timer spiked again — @${firstWord(b.name)}, check the gel-nanas!`,
+      (a, b) => `@${firstWord(a.name)} stop messing with the microwave while I'm compiling!`,
+    ],
+  },
+  {
+    tag: 'CAFE',
+    lines: [
+      (a, b) => `Grabbed another Dr Pepper from the lab fridge. El Psy Kongroo.`,
+      (a, b) => `@${firstWord(a.name)} leave one for me, the divergence meter is at 1.048596%.`,
+    ],
+  },
+];
+
+const AMBIENT_THREADS_SG0 = [
+  {
+    tag: 'TEAM',
+    lines: [
+      (a, b) => `@${firstWord(b.name)} quota hit zero... 1.130205% holds steady.`,
+      (a, b) => `Hang in there @${firstWord(a.name)}, I am patching Amadeus on the X68000.`,
+    ],
+  },
+  {
+    tag: 'CAFE',
+    lines: [
+      (a, b) => `Snowing outside the lab window in Akihabara again...`,
+      (a, b) => `@${firstWord(a.name)} grab a warm drink. Quota will reset soon.`,
+    ],
+  },
+  {
+    tag: 'PAIR',
+    lines: [
+      (a, b) => `@${firstWord(b.name)} Amadeus [Kurisu] logs look stable on the β line.`,
+      (a, b) => `Roger @${firstWord(a.name)} — keeping Operation Skuld ready.`,
     ],
   },
 ];
@@ -115,10 +155,15 @@ export class StudioGroupChat {
     this.nextAmbientCheckAt = performance.now() / 1000 + 9;
     this.ambientPending = false;
     this.welcomePosted = false;
+    this.worldline = 'sg';
 
     this.bindEvents(quickButtons || []);
     this.setPane('chat');
     this.postSystem('Welcome to #studio-chat — agents share updates, pair reviews, and lounge banter here.');
+  }
+
+  setWorldline(wl) {
+    this.worldline = wl === 'sg0' ? 'sg0' : 'sg';
   }
 
   bindEvents(quickButtons) {
@@ -274,8 +319,20 @@ export class StudioGroupChat {
       avatar.classList.add('gchat-avatar-user');
       avatar.textContent = 'YOU';
     } else {
-      const idx = Math.abs(msg.avatarIndex || 0) % 6;
-      avatar.style.backgroundImage = `url('/assets/characters/char_${idx}.png')`;
+      const rawIdx = Math.abs(msg.avatarIndex || 0);
+      if (rawIdx === 0 || rawIdx === 6 || rawIdx === 7) {
+        const sheet = rawIdx === 0
+          ? '/assets/characters/kurisu_sheet.png?v=13'
+          : rawIdx === 6
+            ? (this.worldline === 'sg0' ? '/assets/characters/okabe_zero_sheet.png?v=3' : '/assets/characters/okabe_sheet.png?v=3')
+            : '/assets/characters/daru_sheet.png?v=3';
+        avatar.style.backgroundImage = `url('${sheet}')`;
+        avatar.style.backgroundSize = '256px 96px';
+        avatar.style.backgroundPosition = '-38px -1px';
+      } else {
+        const idx = rawIdx % 6;
+        avatar.style.backgroundImage = `url('/assets/characters/char_${idx}.png')`;
+      }
       if (msg.agentId && this.onSelectAgent) {
         avatar.title = `Focus ${msg.name}`;
         avatar.addEventListener('click', () => this.onSelectAgent(msg.agentId));
@@ -366,6 +423,42 @@ export class StudioGroupChat {
       return lower.includes(`@${first}`) || lower.includes(e.name.toLowerCase()) || lower.includes(`@${e.role}`);
     });
 
+    // Steins;Gate / Steins;Gate 0 worldline & Future Gadget Lab commands!
+    if (/^\/(sg0|beta|zero|quota)\b|\b(out of quota|ran out of quota|no quota|steins;?gate 0|beta worldline)\b/i.test(lower)) {
+      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'worldline', worldline: 'sg0', text: rawText });
+      return;
+    }
+    if (/^\/(sg|steinsgate|restore)\b|\b(steins;?gate worldline|back to 1\.048596|quota back|quota restored)\b/i.test(lower)) {
+      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'worldline', worldline: 'sg', text: rawText });
+      return;
+    }
+    if (/^\/roundtable\b|\b(round table|lab meeting)\b/i.test(lower)) {
+      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'roundtable', text: rawText });
+      return;
+    }
+    if (/^\/phonewave\b|\b(phonewave|d-mail|dmail|gel-?nana|microwave)\b/i.test(lower)) {
+      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'phonewave', text: rawText });
+      return;
+    }
+    if (/\b(el psy kongroo|kongroo|kyouma|amadeus|dr\.?\s*pepper|christina|divergence)\b/i.test(lower)) {
+      const okabe = active.find((e) => e.avatarIndex === 6) || active[0];
+      const kurisu = active.find((e) => e.avatarIndex === 0);
+      const isZero = this.worldline === 'sg0';
+      const responders = kurisu && okabe !== kurisu ? [okabe, kurisu] : [okabe];
+      const replies = isZero
+        ? [
+          '1.130205%... Hououin Kyouma is sealed on this worldline. Waiting for quota to return.',
+          '[Amadeus Kurisu]: Do not lose hope, Okabe. Even on the β line, we keep moving.',
+        ]
+        : [
+          'Fwahaha! El Psy Kongroo! The Future Gadget Lab stands ready on 1.048596%!',
+          'Honestly, stop posing and grab a Dr Pepper before the PhoneWave overheats.',
+        ];
+      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'wave', agents: responders });
+      this.scheduleReplies(responders, replies, 'TEAM');
+      return;
+    }
+
     // Determine intent & trigger real canvas actions + replies!
     const wantsHuddle = /\b(huddle|standup|sync|meeting|hop|gather)\b/i.test(lower);
     const wantsStatus = /\b(status|progress|update|doing|work|tien do|lam gi)\b/i.test(lower);
@@ -376,7 +469,7 @@ export class StudioGroupChat {
       this.onUserPromptActions({ type: 'huddle', text: rawText });
       const responders = active.slice(0, Math.min(2, active.length));
       this.scheduleReplies(responders, [
-        'Heading to the Design Loft now!',
+        'Heading to the Future Gadget Lab now!',
         'On my way — grabbing my notes.',
       ], 'HUDDLE');
       return;
@@ -474,7 +567,7 @@ export class StudioGroupChat {
     if (peers.length === 0) return;
     const b = pick(peers);
 
-    const thread = pick(AMBIENT_THREADS);
+    const thread = pick(this.worldline === 'sg0' ? AMBIENT_THREADS_SG0 : AMBIENT_THREADS);
     this.ambientPending = true;
     this.setTyping(a.name, 900);
 

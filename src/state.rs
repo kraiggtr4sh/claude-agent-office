@@ -16,6 +16,8 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 
 pub const RESIDENT_KURISU_ID: &str = "resident-kurisu";
+pub const RESIDENT_OKABE_ID: &str = "resident-okabe";
+pub const RESIDENT_DARU_ID: &str = "resident-daru";
 
 #[derive(Debug, Clone)]
 pub struct SseMessage {
@@ -90,9 +92,39 @@ pub struct OfficeSnapshot {
     pub real_count: usize,
     pub connected_clients: usize,
     pub total_tools_executed: u64,
+    pub worldline: String,
+    pub divergence: String,
+    pub worldline_reason: String,
     pub agents: Vec<Agent>,
     pub activity_log: Vec<ActivityLogEntry>,
     pub recent_collabs: Vec<CollabEvent>,
+}
+
+pub fn is_quota_error_text(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "out of quota",
+        "quota exceeded",
+        "quota exhausted",
+        "insufficient_quota",
+        "resource_exhausted",
+        "resource exhausted",
+        "rate limit",
+        "rate_limit",
+        "usage limit",
+        "limit reached",
+        "too many requests",
+        "http 429",
+        "status 429",
+        "error 429",
+        "overloaded_error",
+        "credit balance",
+        "no quota",
+        "quota limit",
+        "reached your limit",
+        "exceeded your current quota",
+    ];
+    PATTERNS.iter().any(|p| low.contains(p))
 }
 
 #[derive(Debug, Clone)]
@@ -166,7 +198,7 @@ fn infer_role(agent_type: Option<&str>, is_subagent: bool) -> &'static str {
 }
 
 fn is_kurisu_lead(agent: &Agent) -> bool {
-    agent.avatar_index == 0 || agent.role == "lead" || agent.is_resident
+    agent.avatar_index == 0 || agent.role == "lead" || agent.id == RESIDENT_KURISU_ID
 }
 
 #[derive(Default)]
@@ -281,6 +313,9 @@ struct OfficeInner {
     demo_running: bool,
     demo_generation: u64,
     demo_counter: usize,
+    worldline: String,
+    worldline_manual: bool,
+    worldline_reason: String,
     aquarium: AquariumState,
 }
 
@@ -305,6 +340,9 @@ impl OfficeHub {
             demo_running: false,
             demo_generation: 0,
             demo_counter: 0,
+            worldline: "sg".to_string(),
+            worldline_manual: false,
+            worldline_reason: String::new(),
             aquarium,
         };
         Self::ensure_resident_kurisu_locked(&mut inner);
@@ -344,34 +382,85 @@ impl OfficeHub {
     }
 
     fn ensure_resident_kurisu_locked(inner: &mut OfficeInner) {
-        if inner.agents.contains_key(RESIDENT_KURISU_ID) {
-            return;
-        }
         let now = now_ms();
-        inner.agents.insert(
-            RESIDENT_KURISU_ID.to_string(),
-            Agent {
-                id: RESIDENT_KURISU_ID.to_string(),
-                session_id: RESIDENT_KURISU_ID.to_string(),
-                parent_id: None,
-                name: "Makise Kurisu".to_string(),
-                role: "lead".to_string(),
-                provider: "all".to_string(),
-                project: "agent-office".to_string(),
-                model: String::new(),
-                status: "idle".to_string(),
-                tool: String::new(),
-                detail: "Ready in office".to_string(),
-                avatar_index: 0,
-                desk_slot: None,
-                started_at: 0,
-                last_active_at: now,
-                history: Vec::new(),
-                is_demo: false,
-                is_resident: true,
-                source: "resident".to_string(),
-            },
-        );
+        if !inner.agents.contains_key(RESIDENT_KURISU_ID) {
+            inner.agents.insert(
+                RESIDENT_KURISU_ID.to_string(),
+                Agent {
+                    id: RESIDENT_KURISU_ID.to_string(),
+                    session_id: RESIDENT_KURISU_ID.to_string(),
+                    parent_id: None,
+                    name: "Makise Kurisu".to_string(),
+                    role: "lead".to_string(),
+                    provider: "all".to_string(),
+                    project: "future-gadget-lab".to_string(),
+                    model: String::new(),
+                    status: "idle".to_string(),
+                    tool: String::new(),
+                    detail: "Ready in Future Gadget Lab".to_string(),
+                    avatar_index: 0,
+                    desk_slot: None,
+                    started_at: 0,
+                    last_active_at: now,
+                    history: Vec::new(),
+                    is_demo: false,
+                    is_resident: true,
+                    source: "resident".to_string(),
+                },
+            );
+        }
+        if !inner.agents.contains_key(RESIDENT_OKABE_ID) {
+            inner.agents.insert(
+                RESIDENT_OKABE_ID.to_string(),
+                Agent {
+                    id: RESIDENT_OKABE_ID.to_string(),
+                    session_id: RESIDENT_OKABE_ID.to_string(),
+                    parent_id: None,
+                    name: "Okabe Rintaro".to_string(),
+                    role: "lab_okabe".to_string(),
+                    provider: "all".to_string(),
+                    project: "future-gadget-lab".to_string(),
+                    model: String::new(),
+                    status: "reading".to_string(),
+                    tool: "PhoneWave".to_string(),
+                    detail: "El Psy Kongroo...".to_string(),
+                    avatar_index: 6,
+                    desk_slot: None,
+                    started_at: 1,
+                    last_active_at: now,
+                    history: Vec::new(),
+                    is_demo: false,
+                    is_resident: true,
+                    source: "resident".to_string(),
+                },
+            );
+        }
+        if !inner.agents.contains_key(RESIDENT_DARU_ID) {
+            inner.agents.insert(
+                RESIDENT_DARU_ID.to_string(),
+                Agent {
+                    id: RESIDENT_DARU_ID.to_string(),
+                    session_id: RESIDENT_DARU_ID.to_string(),
+                    parent_id: None,
+                    name: "Itaru \"Daru\" Hashida".to_string(),
+                    role: "lab_daru".to_string(),
+                    provider: "all".to_string(),
+                    project: "future-gadget-lab".to_string(),
+                    model: String::new(),
+                    status: "coding".to_string(),
+                    tool: "X68000".to_string(),
+                    detail: "Hacking SERN (X68000)".to_string(),
+                    avatar_index: 7,
+                    desk_slot: None,
+                    started_at: 2,
+                    last_active_at: now,
+                    history: Vec::new(),
+                    is_demo: false,
+                    is_resident: true,
+                    source: "resident".to_string(),
+                },
+            );
+        }
     }
 
     fn pick_name_locked(inner: &OfficeInner, role: &str, seed: &str, custom: Option<&str>, provider: &str) -> String {
@@ -590,16 +679,91 @@ impl OfficeHub {
             .cloned()
             .collect();
 
+        let divergence = if inner.worldline == "sg0" {
+            "1.130205".to_string()
+        } else {
+            "1.048596".to_string()
+        };
+
         OfficeSnapshot {
             now,
             demo_running: inner.demo_running,
             real_count,
             connected_clients: self.connected_client_count(),
             total_tools_executed: inner.total_tools_executed,
+            worldline: inner.worldline.clone(),
+            divergence,
+            worldline_reason: inner.worldline_reason.clone(),
             agents,
             activity_log,
             recent_collabs,
         }
+    }
+
+    pub fn set_worldline(&self, target: &str, manual: bool, reason: &str) -> OfficeSnapshot {
+        let snapshot = {
+            let mut inner = self.inner.lock().unwrap();
+            let next = match target {
+                "sg0" | "beta" | "0" => "sg0",
+                "sg" | "steinsgate" | "normal" => "sg",
+                _ => {
+                    if inner.worldline == "sg0" {
+                        "sg"
+                    } else {
+                        "sg0"
+                    }
+                }
+            };
+            let changed = inner.worldline != next;
+            inner.worldline = next.to_string();
+            inner.worldline_manual = if next == "sg0" { manual } else { false };
+            inner.worldline_reason = if !reason.is_empty() {
+                truncate_chars(reason, 80)
+            } else if next == "sg0" {
+                "Beta Worldline 1.130205 · Steins;Gate 0".to_string()
+            } else {
+                String::new()
+            };
+
+            if let Some(okabe) = inner.agents.get_mut(RESIDENT_OKABE_ID) {
+                if next == "sg0" {
+                    okabe.detail = "Amadeus... quota is gone".to_string();
+                    okabe.status = "reading".to_string();
+                } else {
+                    okabe.detail = "El Psy Kongroo...".to_string();
+                    okabe.status = "reading".to_string();
+                }
+            }
+            if let Some(daru) = inner.agents.get_mut(RESIDENT_DARU_ID) {
+                if next == "sg0" {
+                    daru.detail = "Patching Amadeus (X68000)".to_string();
+                } else {
+                    daru.detail = "Hacking SERN (X68000)".to_string();
+                }
+            }
+            if changed {
+                let msg = if next == "sg0" {
+                    if reason.is_empty() {
+                        "Reading Steiner -> Beta Worldline 1.130205 (Steins;Gate 0)".to_string()
+                    } else {
+                        format!("Reading Steiner -> 1.130205 β ({})", truncate_chars(reason, 48))
+                    }
+                } else {
+                    "Reading Steiner -> Steins;Gate Worldline 1.048596".to_string()
+                };
+                Self::push_log_locked(
+                    &mut inner,
+                    RESIDENT_OKABE_ID,
+                    "Okabe Rintaro",
+                    Some("all"),
+                    if next == "sg0" { "error" } else { "done" },
+                    msg,
+                );
+            }
+            self.snapshot_locked(&mut inner)
+        };
+        self.broadcast_json("state", &snapshot);
+        snapshot
     }
 
     pub fn get_snapshot(&self) -> OfficeSnapshot {
@@ -777,6 +941,10 @@ impl OfficeHub {
                     record_tool_use(&mut inner, &mut aquarium_broadcast);
                 }
                 "PostToolUse" => {
+                    if !inner.worldline_manual && inner.worldline == "sg0" {
+                        inner.worldline = "sg".to_string();
+                        inner.worldline_reason.clear();
+                    }
                     if is_agy {
                         record_tool_use(&mut inner, &mut aquarium_broadcast);
                     } else if let Some(existing) = inner.agents.get_mut(&agent_key) {
@@ -791,6 +959,16 @@ impl OfficeHub {
                 }
                 "PostToolUseFailure" => {
                     let tool_name = get_str("tool_name").unwrap_or_else(|| "Tool".to_string());
+                    let err_blob = format!(
+                        "{} {}",
+                        get_str("error").unwrap_or_default(),
+                        get_str("detail").unwrap_or_default()
+                    );
+                    if is_quota_error_text(&err_blob) {
+                        inner.worldline = "sg0".to_string();
+                        inner.worldline_manual = false;
+                        inner.worldline_reason = "Out of quota — Beta Worldline 1.130205".to_string();
+                    }
                     let (aid, aname, _) = Self::upsert_agent_locked(
                         &mut inner,
                         &agent_key,
@@ -1050,6 +1228,10 @@ impl OfficeHub {
                         },
                     );
                     if !ev.is_replay {
+                        if !inner.worldline_manual && inner.worldline == "sg0" {
+                            inner.worldline = "sg".to_string();
+                            inner.worldline_reason.clear();
+                        }
                         Self::push_log_locked(&mut inner, &aid, &aname, Some(&provider), mapped_status, detail);
                     }
                 }
@@ -1095,6 +1277,28 @@ impl OfficeHub {
                             ..Default::default()
                         },
                     );
+                }
+                "quota_exhausted" => {
+                    if !ev.is_replay || now.saturating_sub(ev.ts) < 10 * 60 * 1000 {
+                        let was_sg0 = inner.worldline == "sg0";
+                        inner.worldline = "sg0".to_string();
+                        inner.worldline_manual = false;
+                        inner.worldline_reason = ev
+                            .detail
+                            .clone()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "Out of quota — Beta Worldline 1.130205".to_string());
+                        if !was_sg0 {
+                            Self::push_log_locked(
+                                &mut inner,
+                                RESIDENT_OKABE_ID,
+                                "Okabe Rintaro",
+                                Some(&provider),
+                                "error",
+                                "Quota exhausted -> shifted to Steins;Gate 0 (1.130205 β)".to_string(),
+                            );
+                        }
+                    }
                 }
                 "turn_done" | "tool_done" => {
                     let is_turn = ev.kind == "turn_done";

@@ -5,6 +5,14 @@ import {
   drawCharacter,
   drawOfficeCat,
   drawChair,
+  drawLabWhiteboard,
+  drawLabSofa,
+  drawLabCoffeeTable,
+  drawLabCrtFridge,
+  drawKurisuDesk,
+  drawPhoneWaveBench,
+  drawDaruDesk,
+  drawLabShelf,
   drawExecutiveDesk,
   drawBlueprintTable,
   drawWhiteboard,
@@ -116,6 +124,11 @@ export class OfficeRenderer {
 
     this.theme = 'night';
     this.provider = 'claude';
+    this.worldline = 'sg'; // 'sg' (1.048596) | 'sg0' (1.130205 Beta / Black Okabe)
+    this.steinerTimer = 0;
+    this.steinerTarget = 'sg';
+    this.phoneWaveBurst = 0;
+    this.crtChannel = 0;
     this.scale = 2;
     this.dpr = window.devicePixelRatio || 1;
     this.cssW = WORLD_W * 2;
@@ -124,6 +137,12 @@ export class OfficeRenderer {
     this.packets = [];
     this.pixelSparks = [];
     this.resize();
+  }
+
+  triggerReadingSteiner(nextWorldline) {
+    this.worldline = nextWorldline === 'sg0' ? 'sg0' : 'sg';
+    this.steinerTarget = this.worldline;
+    this.steinerTimer = 1.65;
   }
 
   resize() {
@@ -200,11 +219,14 @@ export class OfficeRenderer {
       hoveredId,
       fishTankHovered = false,
       hoveredArcade = null,
+      hoveredLabProp = null,
       fishList = [],
       socialLinks = [],
       t,
       dt,
     } = state;
+    if (this.steinerTimer > 0) this.steinerTimer = Math.max(0, this.steinerTimer - dt);
+    if (this.phoneWaveBurst > 0) this.phoneWaveBurst = Math.max(0, this.phoneWaveBurst - dt);
     const ctx = this.octx;
     ctx.setTransform(2, 0, 0, 2, 0, 0);
     ctx.imageSmoothingEnabled = false;
@@ -233,7 +255,8 @@ export class OfficeRenderer {
       if (!item.wallMounted) continue;
       const fx = item.x * TILE;
       const fy = item.y * TILE;
-      if (item.type === 'whiteboard') drawWhiteboard(ctx, fx, fy - 12, t);
+      if (item.type === 'lab_whiteboard') drawLabWhiteboard(ctx, fx, fy - 12, t, this.worldline);
+      else if (item.type === 'whiteboard') drawWhiteboard(ctx, fx, fy - 12, t);
       else if (item.type === 'corkboard') drawCorkboard(ctx, fx, fy - 12);
       else if (item.type === 'telemetry_wall') drawTelemetryWall(ctx, fx, fy - 12, serverActive, t);
     }
@@ -281,13 +304,20 @@ export class OfficeRenderer {
       if (item.wallMounted) continue;
       const fx = item.x * TILE;
       const fy = item.y * TILE;
-      const sortY = (item.y + item.h) * TILE - (item.type === 'sofa' ? 14 : 2);
+      const sortY = (item.y + item.h) * TILE - ((item.type === 'sofa' || item.type === 'lab_sofa') ? 14 : 2);
       drawList.push({
         sortY,
         draw: () => {
           const mode = item.deskId ? (deskStatus.get(item.deskId) || 'off') : null;
           switch (item.type) {
-            case 'exec_desk':      drawExecutiveDesk(ctx, fx, fy, mode, t); break;
+            case 'lab_sofa':        drawLabSofa(ctx, fx, fy); break;
+            case 'lab_coffee_table':drawLabCoffeeTable(ctx, fx, fy, t, this.worldline, hoveredLabProp?.type === 'lab_coffee_table'); break;
+            case 'lab_crt_fridge':  drawLabCrtFridge(ctx, fx, fy, t, this.worldline, this.crtChannel, hoveredLabProp?.type === 'lab_crt_fridge'); break;
+            case 'kurisu_desk':     drawKurisuDesk(ctx, fx, fy, mode, t, this.worldline); break;
+            case 'phonewave_bench': drawPhoneWaveBench(ctx, fx, fy, t, this.worldline, this.phoneWaveBurst, hoveredLabProp?.type === 'phonewave_bench'); break;
+            case 'daru_desk':       drawDaruDesk(ctx, fx, fy, mode, t); break;
+            case 'lab_shelf':       drawLabShelf(ctx, fx, fy, t); break;
+            case 'exec_desk':       drawExecutiveDesk(ctx, fx, fy, mode, t); break;
             case 'blueprint_table':drawBlueprintTable(ctx, fx, fy); break;
             case 'research_desk':  drawResearchDesk(ctx, fx, fy, mode, t); break;
             case 'bookshelf':      drawBookshelf(ctx, fx, fy); break;
@@ -341,6 +371,7 @@ export class OfficeRenderer {
             waving: isWaving,
             selected: ent.id === selectedId,
             hovered: ent.id === hoveredId,
+            worldline: this.worldline,
             t,
           });
         },
@@ -373,6 +404,8 @@ export class OfficeRenderer {
       this.drawFishTankTooltip(this.ctx, fishList.length);
     } else if (hoveredArcade) {
       this.drawArcadeTooltip(this.ctx, hoveredArcade);
+    } else if (hoveredLabProp) {
+      this.drawLabPropTooltip(this.ctx, hoveredLabProp);
     }
     const placedBubbles = [];
     // Draw prioritized agents (selected / hovered / actively speaking socially / Kurisu) last so they sit on top
@@ -386,6 +419,9 @@ export class OfficeRenderer {
     }
     this.drawPacketLabels(this.ctx, activePacketLabels);
     this.updateAndDrawParticles(this.ctx, dt, t);
+    if (this.steinerTimer > 0) {
+      this.drawReadingSteinerOverlay(this.ctx, t);
+    }
     this.ctx.restore();
   }
 
@@ -407,6 +443,7 @@ export class OfficeRenderer {
 
     // Paint each studio room with warm cozy hardwood, cork, or plush carpet textures
     const roomTileMap = {
+      sg_lab: getFloorTile('floor_2', '#9e744c', 0.42),
       walnut: getFloorTile('floor_2', '#875639', 0.44),
       sage:   getFloorTile('floor_2', '#947a54', 0.40),
       slate:  getFloorTile('floor_4', '#3b343e', 0.38),
@@ -425,7 +462,16 @@ export class OfficeRenderer {
             continue;
           }
 
-          if (room.floor === 'walnut') {
+          if (room.floor === 'sg_lab') {
+            // Future Gadget Lab: worn honey-oak Akihabara apartment floorboards
+            const alt = (tx + (ty % 2)) % 3;
+            ctx.fillStyle = alt === 0 ? '#876242' : alt === 1 ? '#7d5a3b' : '#8f6948';
+            ctx.fillRect(pxX, pxY, TILE, TILE);
+            ctx.fillStyle = '#5c3f28';
+            ctx.fillRect(pxX, pxY + 7, TILE, 1);
+            ctx.fillRect(pxX, pxY + 15, TILE, 1);
+            ctx.fillRect(pxX + ((ty % 2) * 8), pxY, 1, 7);
+          } else if (room.floor === 'walnut') {
             // Architect Suite: rich walnut executive floorboards
             const alt = (tx + (ty % 2)) % 3;
             ctx.fillStyle = alt === 0 ? '#6e452d' : alt === 1 ? '#663e28' : '#754b32';
@@ -473,76 +519,48 @@ export class OfficeRenderer {
     }
 
     // --- ROLE FLOOR ACCENT RUGS & MARKINGS ---
-    // 1. Architect Executive Crimson Rug under Lead Desk
-    ctx.fillStyle = '#6e2634';
-    ctx.fillRect(2 * TILE - 2, 6 * TILE + 2, 4 * TILE, 3 * TILE);
-    ctx.fillStyle = '#8f3546';
-    ctx.fillRect(2 * TILE, 6 * TILE + 4, 4 * TILE - 4, 3 * TILE - 4);
-    ctx.fillStyle = '#d9a441';
-    ctx.fillRect(2 * TILE + 2, 6 * TILE + 6, 4 * TILE - 8, 1);
-    ctx.fillRect(2 * TILE + 2, 9 * TILE - 5, 4 * TILE - 8, 1);
+    // 1. Future Gadget Lab: open-source vintage woven rug under orange sofa & coffee table + Kurisu's lab mat!
+    const labRug = getAsset('lab_rug');
+    if (labRug) {
+      ctx.drawImage(labRug, 1 * TILE, 4 * TILE + 2, 4 * TILE, 2 * TILE);
+    } else {
+      ctx.fillStyle = '#6e523a';
+      ctx.fillRect(1 * TILE + 2, 4 * TILE + 2, 3 * TILE + 4, 2 * TILE + 6);
+    }
+    const labCarpet = getAsset('carpet_0');
+    if (labCarpet) {
+      ctx.drawImage(labCarpet, 2 * TILE, 7 * TILE + 8, 3 * TILE, 2 * TILE);
+    }
 
-    // 2. Research Lab Teal Runner Rug
-    ctx.fillStyle = '#25525c';
-    ctx.fillRect(14 * TILE - 4, 6 * TILE + 4, 4 * TILE, 3 * TILE - 4);
-    ctx.fillStyle = '#316a75';
-    ctx.fillRect(14 * TILE - 2, 6 * TILE + 6, 4 * TILE - 4, 3 * TILE - 8);
+    // 2. Research Lab open-source blue/gold patterned rug
+    const rugTeal = getAsset('off_rug_teal');
+    if (rugTeal) {
+      ctx.drawImage(rugTeal, 15 * TILE + 8, 6 * TILE + 2, 4 * TILE, 3 * TILE);
+    }
 
     // 3. DevOps Bunker Yellow/Black Industrial Caution Strip at doorway!
-    for (let x = 24 * TILE; x < 27 * TILE; x += 6) {
+    for (let x = 25 * TILE; x < 28 * TILE; x += 6) {
       ctx.fillStyle = '#ffbe55';
       ctx.fillRect(x, 10 * TILE + 4, 3, 4);
       ctx.fillStyle = '#1a1d26';
       ctx.fillRect(x + 3, 10 * TILE + 4, 3, 4);
     }
 
-    // 4. Indie Studio cozy warm woven desk runner rug
-    ctx.fillStyle = '#5c343d';
-    ctx.fillRect(2 * TILE - 4, 15 * TILE + 2, 8 * TILE + 8, 3 * TILE - 4);
-    ctx.fillStyle = '#75434c';
-    ctx.fillRect(2 * TILE - 2, 15 * TILE + 4, 8 * TILE + 4, 3 * TILE - 8);
-    ctx.fillStyle = '#e0a96d';
-    ctx.fillRect(2 * TILE, 15 * TILE + 6, 8 * TILE, 1);
-    ctx.fillRect(2 * TILE, 18 * TILE - 7, 8 * TILE, 1);
-
-    // 5. Coffee Lounge Cozy Woven Rug with pixel fringe (under sofa & office cat)
-    const rx = 23 * TILE + 6;
-    const ry = 16 * TILE + 8;
-    const rw = 5 * TILE + 2;
-    const rh = 3 * TILE + 8;
-    ctx.fillStyle = '#733144';
-    ctx.fillRect(rx, ry, rw, rh);
-    ctx.fillStyle = '#9e475e';
-    ctx.fillRect(rx + 3, ry + 3, rw - 6, rh - 6);
-    ctx.fillStyle = '#e8b974';
-    ctx.fillRect(rx + 5, ry + 5, rw - 10, 1);
-    ctx.fillRect(rx + 5, ry + rh - 6, rw - 10, 1);
-    for (let fy = ry + 3; fy < ry + rh - 3; fy += 4) {
-      ctx.fillStyle = '#ebd8b7';
-      ctx.fillRect(rx - 2, fy, 2, 2);
-      ctx.fillRect(rx + rw, fy, 2, 2);
+    // 4. Indie Studio open-source crimson/gold runner rug
+    const rugRed = getAsset('off_rug_red');
+    if (rugRed) {
+      ctx.drawImage(rugRed, 2 * TILE - 4, 15 * TILE + 2, 8 * TILE + 8, 3 * TILE - 2);
     }
 
-    // 5b. Retro Game Arcade Neon Zone Carpet (right wing of Cafe & Arcade Lounge)
-    const ax = 28 * TILE + 12;
-    const ay = 13 * TILE + 2;
-    const aw = 6 * TILE + 2;
-    const ah = 3 * TILE + 6;
-    ctx.fillStyle = '#1f1636';
-    ctx.fillRect(ax, ay, aw, ah);
-    ctx.fillStyle = '#291c47';
-    ctx.fillRect(ax + 2, ay + 2, aw - 4, ah - 4);
-    // Subtle retro neon arcade carpet border & confetti pixel diamonds
-    ctx.fillStyle = 'rgba(255, 107, 157, 0.45)';
-    ctx.fillRect(ax + 2, ay + ah - 3, aw - 4, 1);
-    ctx.fillStyle = 'rgba(92, 225, 230, 0.35)';
-    ctx.fillRect(ax + 2, ay + 2, 1, ah - 4);
-    for (let gy = ay + 6; gy < ay + ah - 5; gy += 8) {
-      for (let gx = ax + 8; gx < ax + aw - 6; gx += 12) {
-        const alt = ((gx + gy) / 4) % 3;
-        ctx.fillStyle = alt === 0 ? 'rgba(92, 225, 230, 0.28)' : alt === 1 ? 'rgba(255, 107, 157, 0.28)' : 'rgba(255, 207, 86, 0.26)';
-        ctx.fillRect(gx, gy, 2, 2);
-      }
+    // 5. Coffee Lounge open-source patterned rug (under sofa & office cat)
+    if (rugRed) {
+      ctx.drawImage(rugRed, 23 * TILE + 4, 16 * TILE + 8, 5 * TILE + 4, 3 * TILE + 8);
+    }
+
+    // 5b. Retro Game Arcade open-source purple/gold carpet
+    const rugPurple = getAsset('off_rug_purple');
+    if (rugPurple) {
+      ctx.drawImage(rugPurple, 28 * TILE + 12, 13 * TILE + 2, 6 * TILE + 2, 3 * TILE + 6);
     }
 
     // 6. Main Entrance Welcome Mat in Foyer with provider emblem!
@@ -563,27 +581,31 @@ export class OfficeRenderer {
   }
 
   drawOuterWalls(ctx, t) {
-    // Cozy warm indie studio back walls (terracotta plaster, sage library plaster, warm charcoal brick)
-    ctx.fillStyle = '#4a3236';
-    ctx.fillRect(0, 0, 11 * TILE, 3 * TILE);
+    // Cozy studio back walls: aged Akihabara apartment wallpaper (Future Gadget Lab), sage plaster (Library), charcoal brick (Build Bench)
+    ctx.fillStyle = '#635645';
+    ctx.fillRect(0, 0, 13 * TILE, 3 * TILE);
     ctx.fillStyle = '#3e3d35';
-    ctx.fillRect(11 * TILE, 0, 10 * TILE, 3 * TILE);
+    ctx.fillRect(13 * TILE, 0, 9 * TILE, 3 * TILE);
     ctx.fillStyle = '#332b36';
-    ctx.fillRect(21 * TILE, 0, (COLS - 21) * TILE, 3 * TILE);
+    ctx.fillRect(22 * TILE, 0, (COLS - 22) * TILE, 3 * TILE);
 
-    // Subtle warm exposed pixel brick texture patches on the studio walls
+    // Subtle aged apartment wall seam stripes in Future Gadget Lab + brick patches in right wings
+    ctx.fillStyle = 'rgba(255, 232, 195, 0.06)';
+    for (let lx = 24; lx < 13 * TILE; lx += 16) {
+      ctx.fillRect(lx, 2, 1, 31);
+    }
     ctx.fillStyle = 'rgba(255, 200, 150, 0.06)';
     for (let by = 6; by < 30; by += 6) {
-      for (let bx = 20 + ((by / 6) % 2) * 8; bx < WORLD_W - 20; bx += 18) {
+      for (let bx = 13 * TILE + 8 + ((by / 6) % 2) * 8; bx < WORLD_W - 20; bx += 18) {
         ctx.fillRect(bx, by, 10, 3);
       }
     }
 
     // Rich honey-walnut wood wainscoting & dado rail molding
-    ctx.fillStyle = '#6e452b';
-    ctx.fillRect(0, 34, 21 * TILE, 14);
+    ctx.fillStyle = '#734f32';
+    ctx.fillRect(0, 34, 22 * TILE, 14);
     ctx.fillStyle = '#52382e';
-    ctx.fillRect(21 * TILE, 34, (COLS - 21) * TILE, 14);
+    ctx.fillRect(22 * TILE, 34, (COLS - 22) * TILE, 14);
     ctx.fillStyle = '#8f5d3c';
     ctx.fillRect(0, 33, WORLD_W, 2);
     for (let wx = 16; wx < WORLD_W - 16; wx += 16) {
@@ -614,26 +636,44 @@ export class OfficeRenderer {
     ctx.fillRect(20 * TILE - 2, WORLD_H - TILE, 2, TILE);
     ctx.fillRect(22 * TILE, WORLD_H - TILE, 2, TILE);
 
-    // Panoramic Window in Design Loft (left side)
-    this.drawWindow(ctx, 1 * TILE + 6, 6, 3 * TILE + 4, 24, t);
-    // Framed Provider HQ Wall Logo Emblem (Claude Crab vs Antigravity Star)!
-    if (this.provider === 'agy') {
-      drawAgyLogoPlaque(ctx, 10 * TILE + 5, 8, t);
+    // Akihabara Front Window in Future Gadget Lab (open-source LimeZu curtained window!)
+    const labWin = getAsset(this.worldline === 'sg0' ? 'lab_window_sg0' : 'lab_window_sg');
+    if (labWin) {
+      ctx.drawImage(labWin, 1 * TILE + 6, 4, 48, 32);
+      if (this.worldline === 'sg0') {
+        // Gentle winter snow particles drifting past the curtained window in Steins;Gate 0!
+        ctx.fillStyle = 'rgba(235, 245, 255, 0.85)';
+        for (let i = 0; i < 10; i++) {
+          const sx = 1 * TILE + 18 + ((i * 7 + Math.floor(t * 4)) % 22);
+          const sy = 9 + ((i * 5 + Math.floor(t * (9 + (i % 3) * 3))) % 18);
+          ctx.fillRect(sx, sy, 1, 1);
+        }
+      }
     } else {
-      drawClawdLogoPlaque(ctx, 10 * TILE + 5, 8, t);
+      this.drawWindow(ctx, 1 * TILE + 6, 6, 3 * TILE + 6, 24, t, true);
+    }
+    // Framed open-source lab wall artwork above Daru's hacking station
+    const labPoster = getAsset('painting_small_2');
+    if (labPoster) {
+      ctx.drawImage(labPoster, 10 * TILE + 14, 8);
+    }
+    // Framed Provider HQ Wall Logo Emblem in Library Nook!
+    if (this.provider === 'agy') {
+      drawAgyLogoPlaque(ctx, 13 * TILE + 14, 8, t);
+    } else {
+      drawClawdLogoPlaque(ctx, 13 * TILE + 14, 8, t);
     }
     // Real-time Wall Clock in Library Nook
-    this.drawClock(ctx, 12 * TILE + 12, 18);
-    // Cozy Hanging Trailing Plants along the back studio wall!
+    this.drawClock(ctx, 20 * TILE + 10, 18);
+    // Cozy Hanging Trailing Plants along the back studio wall (right wings)
     const hangPlant = getAsset('plant_hanging');
     if (hangPlant) {
-      ctx.drawImage(hangPlant, 4 * TILE + 10, 4);
-      ctx.drawImage(hangPlant, 19 * TILE + 6, 4);
-      ctx.drawImage(hangPlant, 29 * TILE + 4, 4);
-      ctx.drawImage(hangPlant, 33 * TILE + 4, 4);
+      ctx.drawImage(hangPlant, 22 * TILE + 14, 4);
+      ctx.drawImage(hangPlant, 31 * TILE + 4, 4);
+      ctx.drawImage(hangPlant, 33 * TILE + 6, 4);
     }
-    // Twinkling Warm String Fairy Lights draped along the top studio wall!
-    this.drawFairyLights(ctx, 16, 4, WORLD_W - 32, t);
+    // Twinkling Warm String Fairy Lights draped along Library & Build Bench (keeps Future Gadget Lab authentic!)
+    this.drawFairyLights(ctx, 13 * TILE + 8, 4, WORLD_W - 13 * TILE - 24, t);
   }
 
   drawFairyLights(ctx, x0, y0, width, t) {
@@ -735,13 +775,26 @@ export class OfficeRenderer {
     }
   }
 
-  drawWindow(ctx, x, y, w, h, t) {
+  drawWindow(ctx, x, y, w, h, t, withCurtains = false) {
     ctx.fillStyle = '#171324';
     ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
-    ctx.fillStyle = '#5c4b6e';
+    ctx.fillStyle = withCurtains ? '#7a5a3c' : '#5c4b6e';
     ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
 
-    if (this.theme === 'night') {
+    if (withCurtains && this.worldline === 'sg0') {
+      // Steins;Gate 0 Beta Worldline: somber snowy winter Akihabara twilight outside the lab window!
+      ctx.fillStyle = '#20263b';
+      ctx.fillRect(x, y, w, 10);
+      ctx.fillStyle = '#333b54';
+      ctx.fillRect(x, y + 10, w, h - 10);
+      // Falling winter snow pixels
+      ctx.fillStyle = 'rgba(235, 244, 255, 0.85)';
+      for (let i = 0; i < 16; i++) {
+        const sx = x + 4 + ((i * 19 + Math.floor(t * (4 + (i % 3)))) % Math.max(4, w - 8));
+        const sy = y + ((i * 7 + Math.floor(t * (10 + (i % 4) * 3))) % Math.max(4, h - 2));
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+    } else if (this.theme === 'night') {
       ctx.fillStyle = '#141736';
       ctx.fillRect(x, y, w, h);
       ctx.fillStyle = '#1d2252';
@@ -792,6 +845,25 @@ export class OfficeRenderer {
     }
     ctx.fillStyle = '#473a59';
     ctx.fillRect(x + Math.floor(w / 2), y, 2, h);
+    if (withCurtains) {
+      // Iconic light cream/off-white Akihabara apartment curtains framing the Future Gadget Lab window!
+      ctx.fillStyle = '#594230';
+      ctx.fillRect(x - 4, y - 3, w + 8, 2); // curtain rod
+      // Left curtain drape
+      ctx.fillStyle = '#dfd4be';
+      ctx.fillRect(x - 2, y - 1, 7, h + 2);
+      ctx.fillStyle = '#bfb197';
+      ctx.fillRect(x + 2, y - 1, 2, h + 2);
+      ctx.fillStyle = '#f2ead8';
+      ctx.fillRect(x - 1, y - 1, 2, h + 2);
+      // Right curtain drape
+      ctx.fillStyle = '#dfd4be';
+      ctx.fillRect(x + w - 5, y - 1, 7, h + 2);
+      ctx.fillStyle = '#bfb197';
+      ctx.fillRect(x + w - 4, y - 1, 2, h + 2);
+      ctx.fillStyle = '#f2ead8';
+      ctx.fillRect(x + w - 1, y - 1, 2, h + 2);
+    }
     ctx.fillStyle = '#876348';
     ctx.fillRect(x - 3, y + h + 1, w + 6, 2);
   }
@@ -847,16 +919,28 @@ export class OfficeRenderer {
 
     // Warm cozy studio pendant & desk lamp light pools!
     const warmth = this.theme === 'day' ? 0.55 : 1.0;
+    const isZero = this.worldline === 'sg0';
+    if (isZero) {
+      // Cool melancholic winter Beta-worldline wash strictly inside the Future Gadget Lab
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = 'rgba(24, 34, 62, 0.24)';
+      ctx.fillRect(1 * TILE, 3 * TILE, 12 * TILE, 7 * TILE);
+      ctx.restore();
+    }
     const roomLights = [
-      { x: 96,  y: 112, r: 54, c: `rgba(255, 198, 108, ${0.20 * warmth})` }, // Design Loft brass lamp
-      { x: 248, y: 112, r: 50, c: `rgba(255, 210, 135, ${0.16 * warmth})` }, // Library Nook reading lamp
-      { x: 408, y: 104, r: 52, c: `rgba(255, 168, 96, ${0.18 * warmth})` },  // Build Bench amber lamp
-      { x: 92,  y: 235, r: 60, c: `rgba(255, 186, 112, ${0.19 * warmth})` }, // Indie Studio warm desk lamps
-      { x: 240, y: 240, r: 46, c: `rgba(255, 175, 155, ${0.15 * warmth})` }, // Playtest Lab soft rose lamp
-      { x: 408, y: 274, r: 62, c: `rgba(255, 192, 102, ${(0.22 + Math.sin(t * 2) * 0.02) * warmth})` }, // Coffee Lounge warm pendant
+      { x: 40,  y: 88,  r: 42, c: isZero ? `rgba(255, 76, 68, ${(0.24 + Math.sin(t * 5) * 0.03) * warmth})` : `rgba(255, 148, 60, ${(0.22 + Math.sin(t * 5) * 0.02) * warmth})` },  // Divergence Meter glow
+      { x: 112, y: 80,  r: this.phoneWaveBurst > 0 ? 64 : 44, c: isZero ? `rgba(110, 125, 165, ${0.10 * warmth})` : (this.phoneWaveBurst > 0 ? `rgba(105, 255, 190, 0.36)` : `rgba(88, 232, 148, ${(0.16 + Math.sin(t * 4) * 0.03) * warmth})`) }, // PhoneWave glow
+      { x: 184, y: 74,  r: 42, c: `rgba(110, 220, 170, ${0.15 * warmth})` },                             // Daru's X68000 SERN terminal glow
+      { x: 64,  y: 126, r: 48, c: isZero ? `rgba(255, 86, 98, ${(0.24 + Math.sin(t * 3.5) * 0.03) * warmth})` : `rgba(255, 198, 108, ${0.20 * warmth})` }, // Kurisu desk / Amadeus crimson glow
+      { x: 280, y: 112, r: 48, c: `rgba(255, 210, 135, ${0.16 * warmth})` },                             // Library Nook reading lamp
+      { x: 424, y: 104, r: 52, c: `rgba(255, 168, 96, ${0.18 * warmth})` },                              // Build Bench amber lamp
+      { x: 92,  y: 235, r: 60, c: `rgba(255, 186, 112, ${0.19 * warmth})` },                             // Indie Studio warm desk lamps
+      { x: 240, y: 240, r: 46, c: `rgba(255, 175, 155, ${0.15 * warmth})` },                             // Playtest Lab soft rose lamp
+      { x: 408, y: 274, r: 62, c: `rgba(255, 192, 102, ${(0.22 + Math.sin(t * 2) * 0.02) * warmth})` },  // Coffee Lounge warm pendant
       { x: 492, y: 234, r: 46, c: `rgba(255, 107, 157, ${(0.18 + Math.sin(t * 3.1) * 0.03) * warmth})` }, // Retro Arcade neon crimson/pink glow
-      { x: 536, y: 236, r: 44, c: `rgba(92, 225, 230, ${(0.16 + Math.cos(t * 2.8) * 0.03) * warmth})` }, // Retro Arcade neon cyan glow
-      { x: 520, y: 292, r: 36, c: `rgba(92, 225, 230, ${(0.18 + Math.sin(t * 3) * 0.03) * warmth})` }, // Cafe Lounge Fish Tank glow
+      { x: 536, y: 236, r: 44, c: `rgba(92, 225, 230, ${(0.16 + Math.cos(t * 2.8) * 0.03) * warmth})` },  // Retro Arcade neon cyan glow
+      { x: 520, y: 292, r: 36, c: `rgba(92, 225, 230, ${(0.18 + Math.sin(t * 3) * 0.03) * warmth})` },   // Cafe Lounge Fish Tank glow
     ];
 
     for (const l of roomLights) {
@@ -900,7 +984,12 @@ export class OfficeRenderer {
 
     for (const room of ROOMS) {
       if (room.id === 'foyer') continue;
-      const label = room.label;
+      const isLab = room.id === 'architect';
+      const isZero = this.worldline === 'sg0';
+      const label = isLab
+        ? (isZero ? 'FUTURE GADGET LAB 0 · 1.130205 β' : 'FUTURE GADGET LAB · 1.048596')
+        : room.label;
+      const accent = isLab && isZero ? '#ff6464' : room.accent;
       const padX = 5;
       const w = Math.ceil(ctx.measureText(label).width) + padX * 2;
       const h = fontPx + 4;
@@ -912,11 +1001,96 @@ export class OfficeRenderer {
 
       ctx.fillStyle = 'rgba(14, 12, 24, 0.86)';
       ctx.fillRect(rx - 1, ry - 1, w + 2, h + 2);
-      ctx.fillStyle = room.accent;
+      ctx.fillStyle = accent;
       ctx.fillRect(rx - 1, ry - 1, 3, h + 2); // role accent bar on left
-      ctx.fillStyle = room.accent;
+      ctx.fillStyle = accent;
       ctx.fillText(label, rx + padX + 1, Math.round(ry + h / 2) + 0.5);
     }
+  }
+
+  drawLabPropTooltip(ctx, prop) {
+    const s = this.scale;
+    const fontPx = Math.max(10, Math.round(5.2 * s));
+    ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
+    ctx.textBaseline = 'middle';
+    const label = prop.label;
+    const padX = 8;
+    const bw = Math.ceil(ctx.measureText(label).width) + padX * 2;
+    const bh = fontPx + 8;
+    const cx = Math.round((prop.x + prop.w / 2) * TILE * s);
+    const bx = Math.max(6, Math.min(this.cssW - bw - 6, Math.round(cx - bw / 2)));
+    const by = Math.max(6, Math.round(prop.y * TILE * s) - bh - 6);
+    const accent = prop.accent || (this.worldline === 'sg0' ? '#ff6b6b' : '#ff9c42');
+
+    ctx.fillStyle = 'rgba(8, 6, 16, 0.85)';
+    ctx.fillRect(bx - 1, by + 1, bw + 4, bh + 3);
+    ctx.fillStyle = accent;
+    ctx.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+    ctx.fillStyle = '#1b1424';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = '#fff5e6';
+    ctx.fillText(label, bx + padX, Math.round(by + bh / 2) + 0.5);
+  }
+
+  drawReadingSteinerOverlay(ctx, t) {
+    // Dramatic Steins;Gate Reading Steiner worldline-shift distortion + Nixie tube convergence readout!
+    const p = Math.max(0, Math.min(1, this.steinerTimer / 1.65)); // 1 -> 0
+    const isZero = this.steinerTarget === 'sg0';
+
+    // Chromatic horizontal warp bands
+    const bandAlpha = Math.min(0.45, p * 0.55);
+    for (let i = 0; i < 14; i++) {
+      const by = Math.floor(((i * 31 + t * 240) % this.cssH));
+      const bh = 3 + (i % 5) * 3;
+      ctx.fillStyle = i % 2 === 0
+        ? `rgba(${isZero ? '255,70,85' : '255,168,66'}, ${(bandAlpha * 0.45).toFixed(2)})`
+        : `rgba(110,200,255, ${(bandAlpha * 0.32).toFixed(2)})`;
+      ctx.fillRect(0, by, this.cssW, bh);
+    }
+
+    // Brief white-amber flash on entry
+    if (p > 0.72) {
+      const flash = ((p - 0.72) / 0.28) * 0.52;
+      ctx.fillStyle = isZero
+        ? `rgba(255, 220, 225, ${flash.toFixed(2)})`
+        : `rgba(255, 245, 215, ${flash.toFixed(2)})`;
+      ctx.fillRect(0, 0, this.cssW, this.cssH);
+    }
+
+    // Centered Nixie Tube Divergence Meter readout banner
+    const cardW = Math.min(this.cssW - 32, 340);
+    const cardH = 66;
+    const cx = Math.round((this.cssW - cardW) / 2);
+    const cy = Math.round((this.cssH - cardH) / 2);
+    const fade = Math.min(1, p * 2.4);
+
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = 'rgba(12, 9, 18, 0.92)';
+    ctx.fillRect(cx, cy, cardW, cardH);
+    ctx.strokeStyle = isZero ? '#ff5252' : '#ff9c42';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx + 1, cy + 1, cardW - 2, cardH - 2);
+
+    const digits = p > 0.6
+      ? `${Math.floor(Math.random() * 2)}.${String(Math.floor(Math.random() * 999999)).padStart(6, '0')}`
+      : (isZero ? '1.130205' : '1.048596');
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 22px Consolas, "Courier New", monospace';
+    ctx.fillStyle = isZero ? '#ff6464' : '#ffaa4c';
+    ctx.fillText(`${digits}%`, cx + cardW / 2, cy + 26);
+
+    ctx.font = '700 11px Consolas, "Courier New", monospace';
+    ctx.fillStyle = isZero ? '#ffbec4' : '#ffe3b8';
+    ctx.fillText(
+      isZero ? 'READING STEINER · STEINS;GATE 0 (β WORLDLINE)' : 'READING STEINER · STEINS;GATE WORLDLINE',
+      cx + cardW / 2,
+      cy + 49,
+    );
+    ctx.textAlign = 'left';
+    ctx.restore();
   }
 
   drawFishTankTooltip(ctx, fishCount) {

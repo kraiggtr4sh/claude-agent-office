@@ -87,6 +87,8 @@ const decorGrid = document.getElementById('decor-grid');
 const btnAutofeed = document.getElementById('btn-autofeed');
 
 // Controls
+const btnWorldline = document.getElementById('btn-worldline');
+const worldlineValEl = document.getElementById('worldline-val');
 const btnTheme = document.getElementById('btn-theme');
 const btnSound = document.getElementById('btn-sound');
 const btnDemo = document.getElementById('btn-demo');
@@ -104,6 +106,8 @@ const btnCloseFishInspector = document.getElementById('btn-close-fish-inspector'
 
 let activeTab = 'office'; // 'office' | 'aquarium' | 'arcade'
 let activeProvider = 'agy'; // 'claude' | 'agy'
+let activeWorldline = 'sg'; // 'sg' (1.048596) | 'sg0' (1.130205 Beta / Black Okabe)
+let hoveredLabProp = null;
 let studioTerminal = null;
 try {
   const savedProv = localStorage.getItem('agent_office_provider_v1');
@@ -347,22 +351,22 @@ function filterSnapshotForProvider(raw) {
   const activeLead = matching.find((a) => !a.isResident && (a.avatarIndex === 0 || a.role === 'lead'));
 
   let filteredAgents = matching
-    .filter((a) => !a.isResident || !activeLead)
+    .filter((a) => a.id !== 'resident-kurisu' || !activeLead)
     .map((a) => {
       if (activeLead && a.id === activeLead.id) {
         // Ensure the primary Lead always renders as Makise Kurisu (even before a server restart)
         const name = LEGACY_LEAD_NAMES.has(a.name) ? 'Makise Kurisu' : (a.name || 'Makise Kurisu');
         return { ...a, name, avatarIndex: 0 };
       }
-      // Keep non-primary agents on distinct non-Kurisu sprites (1..5) so Makise Kurisu stays unique
+      // Keep non-primary agents on distinct non-Kurisu sprites (1..5) while preserving Okabe (6) & Daru (7)
       if (!a.isResident && a.avatarIndex === 0) {
         return { ...a, avatarIndex: 1 + (hashId(a.id) % 5) };
       }
       return a;
     });
 
-  // Always guarantee Makise Kurisu is present even if the server hasn't restarted yet or no CLI session is active
-  const hasKurisu = filteredAgents.some((a) => a.avatarIndex === 0 || a.isResident);
+  // Always guarantee Future Gadget Lab residents (Kurisu, Okabe, Daru) are present
+  const hasKurisu = filteredAgents.some((a) => a.avatarIndex === 0 || a.id === 'resident-kurisu');
   if (!hasKurisu) {
     filteredAgents.unshift({
       id: 'resident-kurisu',
@@ -371,11 +375,11 @@ function filterSnapshotForProvider(raw) {
       name: 'Makise Kurisu',
       role: 'lead',
       provider: 'all',
-      project: 'agent-office',
+      project: 'future-gadget-lab',
       model: '',
       status: 'idle',
       tool: '',
-      detail: 'Ready in office',
+      detail: 'Ready in Future Gadget Lab',
       avatarIndex: 0,
       deskSlot: null,
       startedAt: 0,
@@ -386,12 +390,65 @@ function filterSnapshotForProvider(raw) {
       source: 'resident',
     });
   }
+  if (!filteredAgents.some((a) => a.id === 'resident-okabe' || a.avatarIndex === 6)) {
+    filteredAgents.push({
+      id: 'resident-okabe',
+      sessionId: 'resident-okabe',
+      parentId: null,
+      name: 'Okabe Rintaro',
+      role: 'lab_okabe',
+      provider: 'all',
+      project: 'future-gadget-lab',
+      model: '',
+      status: 'reading',
+      tool: 'PhoneWave',
+      detail: 'El Psy Kongroo...',
+      avatarIndex: 6,
+      deskSlot: null,
+      startedAt: 1,
+      lastActiveAt: raw?.now || Date.now(),
+      history: [],
+      isDemo: false,
+      isResident: true,
+      source: 'resident',
+    });
+  }
+  if (!filteredAgents.some((a) => a.id === 'resident-daru' || a.avatarIndex === 7)) {
+    filteredAgents.push({
+      id: 'resident-daru',
+      sessionId: 'resident-daru',
+      parentId: null,
+      name: 'Itaru "Daru" Hashida',
+      role: 'lab_daru',
+      provider: 'all',
+      project: 'future-gadget-lab',
+      model: '',
+      status: 'coding',
+      tool: 'X68000',
+      detail: 'Hacking SERN (X68000)',
+      avatarIndex: 7,
+      deskSlot: null,
+      startedAt: 2,
+      lastActiveAt: raw?.now || Date.now(),
+      history: [],
+      isDemo: false,
+      isResident: true,
+      source: 'resident',
+    });
+  }
 
-  // Always sort Makise Kurisu strictly FIRST (#1 in roster and agent list)
+  // Sort strictly: Makise Kurisu #1, active real/demo agents next, then Lab Members Okabe & Daru
   filteredAgents.sort((a, b) => {
-    const aKurisu = (a.avatarIndex === 0 || a.isResident) ? 0 : 1;
-    const bKurisu = (b.avatarIndex === 0 || b.isResident) ? 0 : 1;
-    if (aKurisu !== bKurisu) return aKurisu - bKurisu;
+    const rank = (x) => {
+      if (x.avatarIndex === 0 || x.id === 'resident-kurisu') return 0;
+      if (!x.isResident) return 1;
+      if (x.avatarIndex === 6 || x.id === 'resident-okabe') return 2;
+      if (x.avatarIndex === 7 || x.id === 'resident-daru') return 3;
+      return 4;
+    };
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
     return (a.startedAt || 0) - (b.startedAt || 0);
   });
 
@@ -470,12 +527,14 @@ function deskById(id) {
 function getOrAssignDesk(agentId, role) {
   if (deskAssignments.has(agentId)) return deskAssignments.get(agentId);
   const used = new Set(deskAssignments.values());
+  // Future Gadget Lab desks ('lead-0' for Kurisu, 'daru-0' for Daru) are strictly exclusive!
   const roleOrder = {
-    lead:     ['lead-0', 'coder-0', 'coder-1'],
-    plan:     ['lead-0', 'explore-0', 'coder-0'],
-    explore:  ['explore-0', 'lead-0', 'coder-1'],
+    lead:     ['lead-0'],
+    lab_daru: ['daru-0'],
+    plan:     ['explore-0', 'coder-0', 'coder-1'],
+    explore:  ['explore-0', 'coder-1', 'qa-0'],
     devops:   ['devops-0', 'coder-1', 'coder-0'],
-    coder:    ['coder-0', 'coder-1', 'lead-0'],
+    coder:    ['coder-0', 'coder-1', 'explore-0'],
     reviewer: ['qa-0', 'explore-0', 'coder-1'],
     subagent: ['coder-1', 'coder-0', 'explore-0', 'qa-0', 'devops-0'],
   };
@@ -486,9 +545,18 @@ function getOrAssignDesk(agentId, role) {
       return deskId;
     }
   }
-  const fallback = preferred[0] || ZONES.desks[0].id;
+  const fallback = preferred[0] || 'coder-0';
   deskAssignments.set(agentId, fallback);
   return fallback;
+}
+
+function isFutureGadgetLabMember(ent) {
+  return ent.avatarIndex === 0
+    || ent.avatarIndex === 6
+    || ent.avatarIndex === 7
+    || ent.role === 'lead'
+    || ent.role === 'lab_okabe'
+    || ent.role === 'lab_daru';
 }
 
 function chooseTargetForAgent(ent) {
@@ -497,6 +565,53 @@ function chooseTargetForAgent(ent) {
 
   if (status === 'leaving') {
     return { tx: ZONES.door.x, ty: ZONES.door.y, facing: 'down', seated: false, zone: 'door', deskId: null };
+  }
+
+  // --- Okabe Rintaro (Lab Member 001): paces Future Gadget Lab between PhoneWave, Whiteboard, Window & Orange Sofa ---
+  if (role === 'lab_okabe' || ent.avatarIndex === 6) {
+    const spot = ZONES.okabeSpots[(ent.labSpotIdx ?? 0) % ZONES.okabeSpots.length];
+    return {
+      tx: spot.x,
+      ty: spot.y,
+      facing: spot.facing,
+      seated: spot.activity === 'sofa',
+      zone: 'architect',
+      deskId: null,
+    };
+  }
+
+  // --- Itaru "Daru" Hashida (Lab Member 003): hacks at his X68000 desk, occasionally checking PhoneWave / Shelf ---
+  if (role === 'lab_daru' || ent.avatarIndex === 7) {
+    const step = (ent.labSpotIdx ?? 0) % 5;
+    if (step <= 2) {
+      const d = deskById('daru-0');
+      return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'architect', deskId: d.id };
+    }
+    const spot = ZONES.daruSpots[1 + ((step - 3) % (ZONES.daruSpots.length - 1))];
+    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'architect', deskId: null };
+  }
+
+  // --- Makise Kurisu (Lab Member 004): works EXCLUSIVELY inside the Steins;Gate Future Gadget Lab ---
+  if (role === 'lead' || ent.avatarIndex === 0) {
+    if (status === 'idle') {
+      const mode = (ent.labSpotIdx ?? 0) % 4;
+      if (mode === 0) {
+        const d = deskById('lead-0');
+        return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'architect', deskId: d.id };
+      }
+      if (mode === 1) {
+        const s = ZONES.labSofaSpots[0];
+        return { tx: s.x, ty: s.y, facing: s.facing, seated: true, zone: 'architect', deskId: null };
+      }
+      const spot = ZONES.architectSpots[(mode + Math.floor(ent.actionCount || 0)) % ZONES.architectSpots.length];
+      return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'architect', deskId: null };
+    }
+    if (status === 'meeting' || status === 'planning' || (status === 'reading' && (ent.actionCount % 3 === 1))) {
+      const spot = ZONES.architectSpots[(idx + Math.floor(ent.actionCount || 0)) % ZONES.architectSpots.length];
+      return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'architect', deskId: null };
+    }
+    const d = deskById('lead-0');
+    return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'architect', deskId: d.id };
   }
 
   if (status === 'idle') {
@@ -512,25 +627,9 @@ function chooseTargetForAgent(ent) {
     };
   }
 
-  if (status === 'meeting' || (status === 'planning' && (role === 'lead' || role === 'plan'))) {
-    const spot = ZONES.architectSpots[(idx + Math.floor(ent.actionCount || 0)) % ZONES.architectSpots.length];
-    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'architect', deskId: null };
-  }
-
-  const isSoloLead = role === 'lead' && entities.size <= 1;
-  if (isSoloLead) {
-    if (status === 'terminal') {
-      const d = deskById('devops-0');
-      return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'devops', deskId: d.id };
-    }
-    if (status === 'reading' || status === 'browsing') {
-      const d = deskById('explore-0');
-      return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'research', deskId: d.id };
-    }
-    if (status === 'coding') {
-      const d = deskById('coder-0');
-      return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'coding', deskId: d.id };
-    }
+  if (status === 'meeting') {
+    const spot = ZONES.researchSpots[(idx + Math.floor(ent.actionCount || 0)) % ZONES.researchSpots.length];
+    return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'research', deskId: null };
   }
 
   if (role === 'explore' && status === 'reading' && (ent.actionCount % 2 === 1)) {
@@ -637,14 +736,190 @@ groupChat = new StudioGroupChat({
       if (action.to) {
         renderer.spawnPacket(action.from, action.to, 'note', 'CHAT');
       }
+    } else if (action.type === 'worldline') {
+      requestWorldlineShift(action.worldline, true, action.worldline === 'sg0' ? 'Manual shift to Steins;Gate 0' : '');
+    } else if (action.type === 'roundtable') {
+      interactions.triggerLabRoundTable(entities, nowSec, activeTab === 'office');
+    } else if (action.type === 'phonewave') {
+      interactWithLabProp({ type: 'phonewave_bench', x: 6, y: 4, w: 3, h: 2 }, nowSec);
     }
   },
   sfx,
 });
 groupChat.setProvider(activeProvider);
 
+function applyWorldline(nextWl, reason = '', animate = true) {
+  const normalized = nextWl === 'sg0' ? 'sg0' : 'sg';
+  const changed = normalized !== activeWorldline;
+  activeWorldline = normalized;
+  const isZero = activeWorldline === 'sg0';
+
+  if (btnWorldline) {
+    btnWorldline.classList.toggle('sg0', isZero);
+    btnWorldline.title = isZero
+      ? 'Steins;Gate 0 Beta Worldline (1.130205 β · Black Okabe) — Click to return to Steins;Gate (1.048596)'
+      : 'Steins;Gate Worldline (1.048596) — Click to shift into Steins;Gate 0 (1.130205 β · Black Okabe)';
+  }
+  if (worldlineValEl) {
+    worldlineValEl.textContent = isZero ? '1.130205 β' : '1.048596';
+  }
+
+  interactions.setWorldline(activeWorldline);
+  groupChat.setWorldline(activeWorldline);
+
+  if (changed && animate) {
+    renderer.triggerReadingSteiner(activeWorldline);
+    if (activeTab === 'office') sfx.readingSteiner(isZero);
+
+    const okabe = entities.get('resident-okabe');
+    const kurisu = [...entities.values()].find((e) => e.avatarIndex === 0 || e.id === 'resident-kurisu');
+    const daru = entities.get('resident-daru');
+    if (okabe) {
+      okabe.detail = isZero ? 'Amadeus... quota is gone' : 'El Psy Kongroo...';
+      okabe.status = 'reading';
+      okabe.socialBubble = {
+        text: isZero ? '1.130205%... Reading Steiner!' : '1.048596%... Steins Gate!',
+        style: isZero ? 'chat' : 'huddle',
+        until: performance.now() / 1000 + 3.4,
+      };
+    }
+    if (daru) {
+      daru.detail = isZero ? 'Patching Amadeus (X68000)' : 'Hacking SERN (X68000)';
+    }
+    if (kurisu && kurisu.isResident) {
+      kurisu.detail = isZero ? 'Amadeus [Kurisu] · Standby' : 'Ready in Future Gadget Lab';
+    }
+
+    groupChat.postSystem(
+      isZero
+        ? `READING STEINER -> Worldline shifted to 1.130205% β (Steins;Gate 0 · Black Okabe).${reason ? ` ${reason}` : ''}`
+        : 'READING STEINER -> Worldline restored to 1.048596% (Steins;Gate).',
+    );
+    if (okabe) {
+      setTimeout(() => {
+        groupChat.postAgentMessage({
+          agent: okabe,
+          text: isZero
+            ? 'Quota hit zero... We slipped onto the β worldline (1.130205%). Hououin Kyouma is sealed.'
+            : 'Fwahaha! Reading Steiner confirmed — we are back on the Steins;Gate worldline (1.048596%)! El Psy Kongroo!',
+          tag: 'TEAM',
+        });
+      }, 650);
+    }
+    if (kurisu) {
+      setTimeout(() => {
+        groupChat.postAgentMessage({
+          agent: kurisu,
+          mention: 'Okabe',
+          text: isZero
+            ? '[Amadeus Kurisu] Connecting via Amadeus terminal... I am still here with you, Okabe.'
+            : 'Welcome back to 1.048596%. Now stop monologuing and help me check the PhoneWave.',
+          tag: 'SYNC',
+        });
+      }, 1500);
+    }
+  } else {
+    renderer.worldline = activeWorldline;
+  }
+}
+
+async function requestWorldlineShift(target = 'toggle', manual = true, reason = '') {
+  try {
+    const res = await fetch('/api/worldline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ worldline: target, manual, reason }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.worldline) applyWorldline(data.worldline, reason, true);
+      return;
+    }
+  } catch {}
+  const fallback = target === 'toggle' ? (activeWorldline === 'sg0' ? 'sg' : 'sg0') : target;
+  applyWorldline(fallback, reason, true);
+}
+
+const LAB_INTERACTIVE_PROPS = [
+  { type: 'lab_coffee_table', x: 1,  y: 5, w: 3, h: 1, accent: '#ff9c42' },
+  { type: 'phonewave_bench',  x: 6,  y: 4, w: 3, h: 2, accent: '#64e38c' },
+  { type: 'lab_crt_fridge',   x: 1,  y: 7, w: 1, h: 2, accent: '#5ce1e6' },
+  { type: 'lab_whiteboard',   x: 5,  y: 1, w: 5, h: 2, accent: '#ffbd59' },
+  { type: 'lab_shelf',        x: 11, y: 7, w: 2, h: 2, accent: '#c89bff' },
+];
+
+function findLabPropAt(wx, wy) {
+  const isZero = activeWorldline === 'sg0';
+  for (const p of LAB_INTERACTIVE_PROPS) {
+    const x0 = p.x * TILE;
+    const y0 = p.type === 'lab_whiteboard' ? 6 : p.y * TILE;
+    const x1 = (p.x + p.w) * TILE;
+    const y1 = p.type === 'lab_whiteboard' ? 36 : (p.y + p.h) * TILE;
+    if (wx >= x0 && wx <= x1 && wy >= y0 && wy <= y1) {
+      const labels = {
+        lab_coffee_table: isZero
+          ? 'DIVERGENCE 1.130205 β · SHIFT TO STEINS;GATE'
+          : 'DIVERGENCE 1.048596 · SHIFT TO STEINS;GATE 0',
+        phonewave_bench: isZero
+          ? 'PHONEWAVE (DECOMMISSIONED β) · INSPECT'
+          : 'PHONEWAVE (TEMP) · FIRE D-MAIL EXPERIMENT',
+        lab_crt_fridge: 'DR PEPPER FRIDGE & BRAUN CRT · CLICK',
+        lab_whiteboard: isZero
+          ? 'OPERATION SKULD BOARD · LAB BRIEFING'
+          : 'WORLDLINE BOARD · LAB ROUND TABLE',
+        lab_shelf: 'FUTURE GADGETS & LAB COAT · INSPECT',
+      };
+      return { ...p, label: labels[p.type] };
+    }
+  }
+  return null;
+}
+
+function interactWithLabProp(prop, nowSec) {
+  if (!prop) return;
+  const cx = (prop.x + prop.w / 2) * TILE;
+  const cy = prop.y * TILE;
+  if (prop.type === 'lab_coffee_table') {
+    requestWorldlineShift('toggle', true, activeWorldline === 'sg0' ? '' : 'Manual Divergence Meter shift');
+    return;
+  }
+  if (prop.type === 'phonewave_bench') {
+    if (activeWorldline === 'sg0') {
+      renderer.spawnParticle(cx - 22, cy - 8, 'OFFLINE (β)', '#ff6b6b');
+      if (activeTab === 'office') sfx.softClick();
+    } else {
+      renderer.phoneWaveBurst = 2.4;
+      renderer.spawnPixelSparks(cx - 10, cy + 8, '#64e38c', 12);
+      renderer.spawnPixelSparks(cx + 8, cy + 8, '#5ce1e6', 8);
+      renderer.spawnParticle(cx - 18, cy - 8, 'GEL-NANA!', '#64e38c', 'spark');
+      if (activeTab === 'office') sfx.phoneWave();
+    }
+    interactions.triggerLabPropReaction('phonewave_bench', entities, nowSec, activeTab === 'office');
+    return;
+  }
+  if (prop.type === 'lab_crt_fridge') {
+    renderer.crtChannel = (renderer.crtChannel + 1) % 3;
+    renderer.spawnParticle(cx - 12, cy - 6, 'DR PEPPER!', '#ff6b6b');
+    interactions.triggerLabPropReaction('lab_crt_fridge', entities, nowSec, activeTab === 'office');
+    return;
+  }
+  if (prop.type === 'lab_whiteboard') {
+    renderer.spawnParticle(cx - 18, 22, activeWorldline === 'sg0' ? 'SKULD BRIEF' : 'ROUND TABLE!', '#ffbd59', 'spark');
+    interactions.triggerLabPropReaction('lab_whiteboard', entities, nowSec, activeTab === 'office');
+    return;
+  }
+  if (prop.type === 'lab_shelf') {
+    renderer.spawnPixelSparks(cx - 6, cy + 8, '#e8f0ff', 8);
+    renderer.spawnParticle(cx - 16, cy - 6, activeWorldline === 'sg0' ? 'LAB COAT' : 'METAL UPA!', '#ffdf5e', 'spark');
+    interactions.triggerLabPropReaction('lab_shelf', entities, nowSec, activeTab === 'office');
+  }
+}
+
 function syncSnapshot(rawSnapshot) {
   latestRawSnapshot = rawSnapshot || { agents: [], activityLog: [], demoRunning: false, totalToolsExecuted: 0 };
+  if (latestRawSnapshot.worldline) {
+    applyWorldline(latestRawSnapshot.worldline, latestRawSnapshot.worldlineReason || '', entities.size > 0);
+  }
   const snapshot = filterSnapshotForProvider(latestRawSnapshot);
   latestSnapshot = snapshot;
   const incomingIds = new Set();
@@ -654,11 +929,19 @@ function syncSnapshot(rawSnapshot) {
     let ent = entities.get(a.id);
 
     if (!ent) {
-      const doorPos = tileCenter(ZONES.door.x, ZONES.door.y);
+      const isLabRes = a.isResident && isFutureGadgetLabMember(a);
+      const spawnTile = isLabRes
+        ? (a.avatarIndex === 7
+          ? { x: 11, y: 5 }
+          : a.avatarIndex === 6
+            ? { x: 7, y: 6 }
+            : { x: 3, y: 9 })
+        : ZONES.door;
+      const spawnPos = tileCenter(spawnTile.x, spawnTile.y);
       ent = {
         ...a,
-        x: doorPos.x + (Math.random() * 8 - 4),
-        y: doorPos.y,
+        x: spawnPos.x + (isLabRes ? 0 : (Math.random() * 8 - 4)),
+        y: spawnPos.y,
         path: [],
         walking: false,
         atDestination: false,
@@ -667,23 +950,31 @@ function syncSnapshot(rawSnapshot) {
         seated: false,
         targetSeated: false,
         assignedDesk: null,
-        zone: 'foyer',
+        zone: isLabRes ? 'architect' : 'foyer',
         actionCount: 0,
         loungeSpotIdx: Math.floor(Math.random() * ZONES.loungeSpots.length),
-        wanderTimer: 6 + Math.random() * 8,
+        labSpotIdx: 0,
+        wanderTimer: 7 + Math.random() * 7,
         socialLock: false,
         socialBubble: null,
         waveUntil: 0,
       };
       entities.set(a.id, ent);
       setEntityTarget(ent, chooseTargetForAgent(ent));
-      if (activeTab === 'office') sfx.chimeJoin();
-      renderer.spawnParticle(ent.x - 10, ent.y - 24, '+JOIN', '#64e38c');
-      interactions.onAgentJoined(ent, entities, performance.now() / 1000);
+      if (!isLabRes) {
+        if (activeTab === 'office') sfx.chimeJoin();
+        renderer.spawnParticle(ent.x - 10, ent.y - 24, '+JOIN', '#64e38c');
+        interactions.onAgentJoined(ent, entities, performance.now() / 1000);
+      }
     } else {
       const prevStatus = ent.status;
       const prevDetail = ent.detail;
-      Object.assign(ent, a);
+      // Preserve live autonomous Future Gadget Lab status/detail for Okabe & Daru residents
+      if (a.isResident && (a.role === 'lab_okabe' || a.role === 'lab_daru')) {
+        Object.assign(ent, a, { status: ent.status, detail: ent.detail });
+      } else {
+        Object.assign(ent, a);
+      }
 
       if (prevStatus !== a.status || prevDetail !== a.detail) {
         ent.actionCount = (ent.actionCount || 0) + 1;
@@ -1235,11 +1526,55 @@ function tick(now) {
         ent.y += (dy / dist) * walkSpeed * dt;
         ent.walking = true;
       }
+    } else if (!ent.socialLock && (ent.role === 'lab_okabe' || ent.role === 'lab_daru')) {
+      ent.wanderTimer -= dt;
+      if (ent.wanderTimer <= 0) {
+        const isZero = activeWorldline === 'sg0';
+        ent.labSpotIdx = ((ent.labSpotIdx || 0) + 1) % (ent.role === 'lab_okabe' ? ZONES.okabeSpots.length : 5);
+        if (ent.role === 'lab_okabe') {
+          const sp = ZONES.okabeSpots[ent.labSpotIdx];
+          const zeroDetails = [
+            'PhoneWave unplugged...',
+            'Operation Skuld notes',
+            'Watching winter snow...',
+            'Waiting for quota reset',
+            '1.130205% β steady...',
+            'Staring at lab coat...',
+          ];
+          ent.detail = isZero ? zeroDetails[ent.labSpotIdx % zeroDetails.length] : sp.detail;
+          ent.status = sp.activity === 'sofa'
+            ? 'idle'
+            : sp.activity === 'window' || sp.activity === 'divergence'
+              ? 'reading'
+              : 'planning';
+          ent.wanderTimer = 11 + Math.random() * 9;
+        } else {
+          const step = ent.labSpotIdx;
+          if (step <= 2) {
+            const daruTasks = isZero
+              ? ['Patching Amadeus (X68000)', 'Time Machine blueprints', 'Checking quota reset...']
+              : ['Hacking SERN (X68000)', 'Decrypting IBN 5100', 'Tuning PhoneWave timer'];
+            ent.detail = daruTasks[step % daruTasks.length];
+            ent.status = 'coding';
+            ent.wanderTimer = 14 + Math.random() * 10;
+          } else {
+            const sp = ZONES.daruSpots[1 + ((step - 3) % (ZONES.daruSpots.length - 1))];
+            ent.detail = isZero ? 'Checking fallback hardware' : sp.detail;
+            ent.status = 'reading';
+            ent.wanderTimer = 9 + Math.random() * 6;
+          }
+        }
+        setEntityTarget(ent, chooseTargetForAgent(ent));
+      }
     } else if (ent.status === 'idle' && !ent.socialLock) {
       ent.wanderTimer -= dt;
       if (ent.wanderTimer <= 0) {
         ent.wanderTimer = 9 + Math.random() * 10;
-        ent.loungeSpotIdx = Math.floor(Math.random() * ZONES.loungeSpots.length);
+        if (ent.role === 'lead' || ent.avatarIndex === 0) {
+          ent.labSpotIdx = ((ent.labSpotIdx || 0) + 1) % 4;
+        } else {
+          ent.loungeSpotIdx = Math.floor(Math.random() * ZONES.loungeSpots.length);
+        }
         setEntityTarget(ent, chooseTargetForAgent(ent));
       }
     }
@@ -1279,6 +1614,7 @@ function tick(now) {
       hoveredId,
       fishTankHovered,
       hoveredArcade,
+      hoveredLabProp,
       fishList: aquarium.data.fish || [],
       socialLinks: interactions.getActiveLinks(entities),
       t,
@@ -1315,7 +1651,8 @@ canvas.addEventListener('mousemove', (e) => {
     hoveredId = hit ? hit.id : null;
     fishTankHovered = !hit && isInsideFishTank(x, y);
     hoveredArcade = (!hit && !fishTankHovered) ? findArcadeAt(x, y) : null;
-    canvas.style.cursor = (hit || fishTankHovered || hoveredArcade) ? 'pointer' : 'default';
+    hoveredLabProp = (!hit && !fishTankHovered && !hoveredArcade) ? findLabPropAt(x, y) : null;
+    canvas.style.cursor = (hit || fishTankHovered || hoveredArcade || hoveredLabProp) ? 'pointer' : 'default';
   } else if (activeTab === 'aquarium') {
     const { x, y } = aquarium.screenToWorld(e.clientX, e.clientY);
     const hit = aquarium.handleHover(x, y);
@@ -1355,9 +1692,14 @@ canvas.addEventListener('click', (e) => {
       if (cab) {
         switchTab('arcade', { gameId: cab.gameId });
       } else {
-        selectedId = null;
-        inspector.hidden = true;
-        updateOfficeUI();
+        const labProp = findLabPropAt(x, y);
+        if (labProp) {
+          interactWithLabProp(labProp, performance.now() / 1000);
+        } else {
+          selectedId = null;
+          inspector.hidden = true;
+          updateOfficeUI();
+        }
       }
     }
   } else if (activeTab === 'aquarium') {
@@ -1373,6 +1715,12 @@ const THEMES = [
   { id: 'day', icon: 'sun', label: 'DAY' },
 ];
 let themeIdx = 0;
+
+if (btnWorldline) {
+  btnWorldline.addEventListener('click', () => {
+    requestWorldlineShift('toggle', true, activeWorldline === 'sg0' ? '' : 'Manual Divergence Meter shift');
+  });
+}
 
 btnTheme.addEventListener('click', () => {
   themeIdx = (themeIdx + 1) % THEMES.length;
@@ -1406,7 +1754,6 @@ btnPanel.addEventListener('click', () => {
     else if (activeTab === 'aquarium') aquarium.resize();
     else if (activeTab === 'arcade') {
       arcade.resize();
-      arcade.postToIframe({ type: 'arcade:focus' });
     }
   }, 40);
 });

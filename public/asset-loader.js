@@ -2,8 +2,11 @@
 // Assets sourced from pablodelucca/pixel-agents (MIT License)
 
 const ASSET_MANIFEST = {
-  // Makise Kurisu custom 8-frame x 3-side (256x96 @ 32x32) chibi pixel-art sheet for Lead (avatarIndex 0)
+  // Makise Kurisu, Okabe Rintaro (SG & SG0 Black Suit) & Chubby Daru custom 256x96 @ 32x32 chibi sheets
   char_kurisu: './assets/characters/kurisu_sheet.png?v=13',
+  char_okabe: './assets/characters/okabe_sheet.png?v=3',
+  char_okabe_zero: './assets/characters/okabe_zero_sheet.png?v=3',
+  char_daru: './assets/characters/daru_sheet.png?v=3',
 
   // 6 Animated 128x96 character sheets (3 directions x 8 frames @ 16x32)
   char_0: './assets/characters/char_0.png',
@@ -63,6 +66,56 @@ const ASSET_MANIFEST = {
   floor_6: './assets/floors/floor_6.png',
   floor_7: './assets/floors/floor_7.png',
   floor_8: './assets/floors/floor_8.png',
+
+  // Open-source 2D pixel art Future Gadget Lab interior & electronics sprites (SkyOffice MIT / LimeZu)
+  lab_window_sg: './assets/lab/lab_window_sg.png',
+  lab_window_sg0: './assets/lab/lab_window_sg0.png',
+  lab_whiteboard_sg: './assets/lab/lab_whiteboard_sg.png',
+  lab_whiteboard_sg0: './assets/lab/lab_whiteboard_sg0.png',
+  lab_pinboard: './assets/lab/lab_pinboard.png',
+  lab_sofa: './assets/lab/lab_sofa.png',
+  lab_rug: './assets/lab/lab_rug.png',
+  lab_coffee_table: './assets/lab/lab_coffee_table.png',
+  lab_fridge: './assets/lab/lab_fridge.png',
+  lab_crt_tv: './assets/lab/lab_crt_tv.png',
+  lab_wood_desk: './assets/lab/lab_wood_desk.png',
+  lab_dark_desk: './assets/lab/lab_dark_desk.png',
+  lab_kurisu_setup: './assets/lab/lab_kurisu_setup.png',
+  lab_daru_setup: './assets/lab/lab_daru_setup.png',
+  lab_phonewave_rig: './assets/lab/lab_phonewave_rig.png',
+  lab_shelf: './assets/lab/lab_shelf.png',
+  lab_boxes: './assets/lab/lab_boxes.png',
+  lab_tools_wall: './assets/lab/lab_tools_wall.png',
+  lab_drinks: './assets/lab/lab_drinks.png',
+  lab_ibn5100: './assets/lab/lab_ibn5100.png',
+
+  // Open-source 2D pixel art office furniture, rugs, arcades & racks across all 6 wings (SkyOffice MIT / LimeZu)
+  off_bookshelf: './assets/office/off_bookshelf.png',
+  off_corkboard: './assets/office/off_corkboard.png',
+  off_filing_cabinet: './assets/office/off_filing_cabinet.png',
+  off_globe: './assets/office/off_globe.png',
+  off_server_rack: './assets/office/off_server_rack.png',
+  off_ups_rack: './assets/office/off_ups_rack.png',
+  off_telemetry_wall: './assets/office/off_telemetry_wall.png',
+  off_ops_setup: './assets/office/off_ops_setup.png',
+  off_coding_setup: './assets/office/off_coding_setup.png',
+  off_coding_desk: './assets/office/off_coding_desk.png',
+  off_qa_desk: './assets/office/off_qa_desk.png',
+  off_mini_fridge: './assets/office/off_mini_fridge.png',
+  off_device_rack: './assets/office/off_device_rack.png',
+  off_bug_board: './assets/office/off_bug_board.png',
+  off_coffee_counter: './assets/office/off_coffee_counter.png',
+  off_espresso: './assets/office/off_espresso.png',
+  off_lounge_sofa: './assets/office/off_lounge_sofa.png',
+  off_arcade_1: './assets/office/off_arcade_1.png',
+  off_arcade_2: './assets/office/off_arcade_2.png',
+  off_plant_1: './assets/office/off_plant_1.png',
+  off_plant_2: './assets/office/off_plant_2.png',
+  off_chair_dark: './assets/office/off_chair_dark.png',
+  off_chair_warm: './assets/office/off_chair_warm.png',
+  off_rug_red: './assets/office/off_rug_red.png',
+  off_rug_teal: './assets/office/off_rug_teal.png',
+  off_rug_purple: './assets/office/off_rug_purple.png',
 
   // 16-bit Pixel Art Aquarium Creatures & Decor
   aq_clownfish: './assets/aquarium/clownfish.png?v=3',

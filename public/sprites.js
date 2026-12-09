@@ -53,6 +53,22 @@ export const CHARACTER_STYLES = [
     pants: '#2b3247',
     accessory: 'glasses', accColor: '#ffffff',
   },
+  {
+    name: 'Okabe Rintaro',
+    skin: '#ffe0bd', skinShade: '#e8b58b',
+    hair: '#2a2225', hairHi: '#4c4143',
+    shirt: '#f8fafd', shirtShade: '#d6dfeb',
+    pants: '#6e7356',
+    accessory: 'none', accColor: '#f8fafd',
+  },
+  {
+    name: 'Itaru "Daru" Hashida',
+    skin: '#ffdeba', skinShade: '#e6b289',
+    hair: '#4c3629', hairHi: '#6b4e3c',
+    shirt: '#8fa87e', shirtShade: '#688059',
+    pants: '#a68d65',
+    accessory: 'cap', accColor: '#557346',
+  },
 ];
 
 const OUT = '#171324';
@@ -78,12 +94,22 @@ export function drawCharacter(ctx, cx, footY, opts) {
     waving = false,
     selected = false,
     hovered = false,
+    worldline = 'sg',
     t = 0,
   } = opts;
 
-  const idx = Math.abs(styleIndex) % 6;
-  const kurisuSheet = idx === 0 ? getAsset('char_kurisu') : null;
-  if (kurisuSheet) {
+  const isZero = worldline === 'sg0';
+  const rawIdx = Math.abs(styleIndex);
+  const customSheetKey = rawIdx === 0
+    ? 'char_kurisu'
+    : rawIdx === 6
+      ? (isZero ? 'char_okabe_zero' : 'char_okabe')
+      : rawIdx === 7
+        ? 'char_daru'
+        : null;
+  const idx = rawIdx % 6;
+  const chibiSheet = customSheetKey ? getAsset(customSheetKey) : null;
+  if (chibiSheet) {
     // 256x96 sheet: 3 rows (0=front/down, 1=back/up, 2=side/right; flipped for left) x 8 cols (32x32 each)
     // Drawn at 29x29 logical world units (1:1 square pixels) -> ~15x27 visible body, matching char_0..5 (14x28)!
     const drawSize = 29;
@@ -121,23 +147,50 @@ export function drawCharacter(ctx, cx, footY, opts) {
     const waveHop = waving ? (Math.floor(t * 7) % 2 === 0 ? -2 : 0) : 0;
     const drawY = Math.round(footY - 28 + (seated ? 2 : 0) + waveHop);
 
+    const isAmadeus = isZero && rawIdx === 0;
     ctx.save();
     ctx.imageSmoothingEnabled = false;
+    if (isAmadeus) {
+      // Steins;Gate 0 Beta Worldline: Makise Kurisu manifests as Amadeus [Kurisu] AI hologram!
+      ctx.globalAlpha = 0.80 + Math.sin(t * 7.5) * 0.06;
+    }
     if (flipX) {
       ctx.translate(Math.round(cx), 0);
       ctx.scale(-1, 1);
-      ctx.drawImage(kurisuSheet, col * 32, row * 32, 32, 32, -Math.round(drawSize / 2), drawY, drawSize, drawSize);
+      ctx.drawImage(chibiSheet, col * 32, row * 32, 32, 32, -Math.round(drawSize / 2), drawY, drawSize, drawSize);
     } else {
-      ctx.drawImage(kurisuSheet, col * 32, row * 32, 32, 32, sxBase, drawY, drawSize, drawSize);
+      ctx.drawImage(chibiSheet, col * 32, row * 32, 32, 32, sxBase, drawY, drawSize, drawSize);
     }
     ctx.restore();
 
-    if (coffee && !walking) {
+    if (isAmadeus) {
+      // Subtle crimson-gold Amadeus hologram scanlines & floating data pixels
+      const scanOff = Math.floor(t * 14) % 4;
+      ctx.fillStyle = 'rgba(255, 92, 92, 0.24)';
+      for (let sy = drawY + 4 + scanOff; sy < drawY + 26; sy += 4) {
+        ctx.fillRect(Math.round(cx - 7), sy, 14, 1);
+      }
+      const moteY = drawY + 18 - (Math.floor(t * 10) % 14);
+      px(ctx, cx + 6, moteY, 1, 1, '#ff7b7b');
+      px(ctx, cx - 7, moteY + 3, 1, 1, '#ffcf70');
+      // Holographic projection base ring under feet
+      ctx.fillStyle = 'rgba(255, 88, 88, 0.32)';
+      ctx.fillRect(Math.round(cx - 7), Math.round(footY - 1), 14, 1);
+    }
+
+    if (coffee && !walking && !isAmadeus) {
       const mx = Math.round(cx + 5);
       const my = drawY + 18;
-      px(ctx, mx, my, 3, 3, '#f7f3eb');
-      px(ctx, mx + 1, my, 1, 1, '#5c3824');
-      if (Math.floor(t * 4) % 2 === 0) px(ctx, mx + 1, my - 2, 1, 1, 'rgba(255,255,255,0.65)');
+      if (rawIdx === 6 || rawIdx === 0) {
+        // Iconic crimson Dr Pepper can (intellectual drink for the chosen ones!)
+        px(ctx, mx, my - 1, 3, 4, '#8f1b2b');
+        px(ctx, mx, my - 1, 3, 1, '#d8dee9');
+        px(ctx, mx + 1, my + 1, 1, 1, '#f7f3eb');
+      } else {
+        px(ctx, mx, my, 3, 3, '#f7f3eb');
+        px(ctx, mx + 1, my, 1, 1, '#5c3824');
+        if (Math.floor(t * 4) % 2 === 0) px(ctx, mx + 1, my - 2, 1, 1, 'rgba(255,255,255,0.65)');
+      }
     }
     return;
   }
@@ -445,23 +498,172 @@ function drawPcSprite(ctx, x, y, screenMode, t, idx = 0) {
 }
 
 export function drawChair(ctx, cx, cy, accent = '#3b425c') {
-  const chairImg = getTintedAsset('chair_back', accent, 0.32);
+  const isWarm = accent === '#5c3b2e' || accent === '#3c5749';
+  const chairImg = getAsset(isWarm ? 'off_chair_warm' : 'off_chair_dark');
   if (chairImg) {
-    px(ctx, cx - 5, cy + 3, 10, 3, 'rgba(8,6,16,0.35)');
-    ctx.drawImage(chairImg, Math.round(cx - 8), Math.round(cy - 8));
+    ctx.drawImage(chairImg, Math.round(cx - 8), Math.round(cy - 18), 16, 32);
     return;
   }
-  const x = Math.round(cx - 6);
-  const y = Math.round(cy - 6);
-  px(ctx, x + 2, y + 8, 8, 3, 'rgba(8,6,16,0.35)');
-  px(ctx, x + 1, y + 1, 10, 8, OUT);
-  px(ctx, x + 2, y + 2, 8, 6, accent);
-  px(ctx, x + 3, y + 3, 6, 4, '#5a6385');
-  px(ctx, x + 2, y + 8, 8, 2, '#272c40');
+  const fallback = getTintedAsset('chair_back', accent, 0.32);
+  if (fallback) ctx.drawImage(fallback, Math.round(cx - 8), Math.round(cy - 8));
 }
 
 // ============================================================================
-// WING 1: ARCHITECT / LEAD SUITE FURNITURE
+// WING 1: STEINS;GATE FUTURE GADGET LABORATORY (ROOM #001, AKIHABARA)
+// Powered by open-source 2D pixel art sprites (SkyOffice MIT / LimeZu 32px ->
+// 1:1 sharp rendering on 2x offscreen pixel canvas) + subtle animated glows!
+// ============================================================================
+
+export function drawLabWhiteboard(ctx, x, y, t, worldline = 'sg') {
+  const isZero = worldline === 'sg0';
+  const wb = getAsset(isZero ? 'lab_whiteboard_sg0' : 'lab_whiteboard_sg');
+  const pin = getAsset('lab_pinboard');
+  const tools = getAsset('lab_tools_wall');
+  if (wb) {
+    ctx.drawImage(wb, Math.round(x + 2), Math.round(y - 1), 32, 32);
+  }
+  if (pin) {
+    ctx.drawImage(pin, Math.round(x + 36), Math.round(y + 2), 16, 24);
+  }
+  if (tools) {
+    ctx.drawImage(tools, Math.round(x + 54), Math.round(y + 1), 28, 28);
+  }
+}
+
+export function drawLabSofa(ctx, x, y) {
+  // Real open-source tufted warm orange-terracotta Future Gadget Lab sofa!
+  const sofaImg = getTintedAsset('lab_sofa', '#d95b26', 0.28) || getAsset('lab_sofa');
+  if (sofaImg) {
+    px(ctx, x + 2, y + 26, 44, 5, 'rgba(10,8,16,0.34)');
+    ctx.drawImage(sofaImg, Math.round(x + 2), Math.round(y), 44, 32);
+    return;
+  }
+  const fallback = getTintedAsset('sofa_front', '#d95b26', 0.35);
+  if (fallback) ctx.drawImage(fallback, Math.round(x), Math.round(y));
+}
+
+export function drawLabCoffeeTable(ctx, x, y, t, worldline = 'sg', hovered = false) {
+  const isZero = worldline === 'sg0';
+  if (hovered) {
+    px(ctx, x + 1, y - 1, 46, 17, isZero ? 'rgba(255,82,82,0.38)' : 'rgba(255,156,66,0.38)');
+  }
+  const tbl = getAsset('lab_coffee_table');
+  const drinks = getAsset('lab_drinks');
+  if (tbl) {
+    ctx.drawImage(tbl, Math.round(x), Math.round(y - 7), 48, 26);
+  }
+  // Tiny crisp animated Nixie Tube Divergence Meter resting on the wooden coffee table!
+  px(ctx, x + 7, y + 1, 16, 5, OUT);
+  px(ctx, x + 8, y + 2, 14, 3, '#1a1514');
+  const flicker = Math.sin(t * 7.5) > -0.85;
+  for (let i = 0; i < 6; i++) {
+    px(ctx, x + 9 + i * 2, y + 2, 1, 3, isZero
+      ? (flicker ? '#ff4f42' : '#a82222')
+      : (flicker ? '#ff9436' : '#c95c16'));
+  }
+  if (drinks) {
+    ctx.drawImage(drinks, Math.round(x + 27), Math.round(y - 5), 14, 14);
+  }
+}
+
+export function drawLabCrtFridge(ctx, x, y, t, worldline = 'sg', crtChannel = 0, hovered = false) {
+  const isZero = worldline === 'sg0';
+  if (hovered) {
+    px(ctx, x, y, 16, 32, 'rgba(92, 225, 230, 0.35)');
+  }
+  const fridge = getAsset('lab_fridge');
+  const crt = getAsset('lab_crt_tv');
+  if (fridge) {
+    ctx.drawImage(fridge, Math.round(x), Math.round(y + 1), 16, 31);
+  }
+  if (crt) {
+    // Draw Mr. Braun's retro CRT TV perched right atop the mini-fridge!
+    ctx.drawImage(crt, 0, 0, 32, 34, Math.round(x), Math.round(y - 9), 16, 17);
+    // Subtle live broadcast screen tint on CRT glass
+    const chCols = isZero
+      ? ['rgba(70,105,165,0.45)', 'rgba(185,55,75,0.45)', 'rgba(90,105,130,0.42)']
+      : ['rgba(92,225,230,0.38)', 'rgba(100,227,140,0.38)', 'rgba(255,190,85,0.38)'];
+    ctx.fillStyle = chCols[crtChannel % chCols.length];
+    ctx.fillRect(Math.round(x + 3), Math.round(y - 6), 8, 6);
+  }
+}
+
+export function drawKurisuDesk(ctx, x, y, screenMode, t, worldline = 'sg') {
+  const isZero = worldline === 'sg0';
+  const desk = getAsset('lab_wood_desk');
+  const setup = getAsset('lab_kurisu_setup');
+  if (desk) {
+    ctx.drawImage(desk, Math.round(x), Math.round(y + 1), 48, 31);
+  }
+  if (setup) {
+    ctx.drawImage(setup, Math.round(x), Math.round(y - 6), 48, 32);
+    if (isZero) {
+      // Crimson-gold Amadeus [Kurisu] glow pulsing on her laptop screen in S;G 0!
+      const pulse = 0.55 + Math.sin(t * 4.5) * 0.22;
+      ctx.fillStyle = `rgba(255, 68, 82, ${pulse.toFixed(2)})`;
+      ctx.fillRect(Math.round(x + 17), Math.round(y + 4), 10, 6);
+    }
+  }
+}
+
+export function drawPhoneWaveBench(ctx, x, y, t, worldline = 'sg', burst = 0, hovered = false) {
+  const isZero = worldline === 'sg0';
+  if (hovered) {
+    px(ctx, x, y + 1, 48, 30, isZero ? 'rgba(255,107,107,0.32)' : 'rgba(100,227,140,0.38)');
+  }
+  const desk = getAsset('lab_wood_desk');
+  const rig = getAsset('lab_phonewave_rig');
+  const ibn = getAsset('lab_ibn5100');
+  if (desk) {
+    ctx.drawImage(desk, Math.round(x), Math.round(y + 1), 48, 31);
+  }
+  if (rig) {
+    ctx.drawImage(rig, 0, 0, 62, 64, Math.round(x + 1), Math.round(y - 7), 31, 32);
+  }
+  if (ibn) {
+    ctx.drawImage(ibn, Math.round(x + 31), Math.round(y - 9), 16, 32);
+  }
+  // Subtle animated PhoneWave emerald energy shimmer in Steins;Gate (powered down in S;G 0!)
+  if (!isZero) {
+    const a = burst > 0 ? 0.72 : (0.28 + Math.sin(t * 4.2) * 0.14);
+    ctx.fillStyle = `rgba(88, 255, 165, ${a.toFixed(2)})`;
+    ctx.fillRect(Math.round(x + 5), Math.round(y + 3), 10, 6);
+    if (burst > 0) {
+      px(ctx, x + 7 + (Math.floor(t * 20) % 8), y + 1, 2, 1, '#ffffff');
+      px(ctx, x + 22, y + 5 + (Math.floor(t * 16) % 4), 2, 1, '#5ce1e6');
+    }
+  }
+}
+
+export function drawDaruDesk(ctx, x, y, screenMode, t) {
+  const desk = getAsset('lab_dark_desk');
+  const setup = getAsset('lab_daru_setup');
+  if (desk) {
+    ctx.drawImage(desk, Math.round(x), Math.round(y + 1), 48, 31);
+  }
+  if (setup) {
+    ctx.drawImage(setup, Math.round(x), Math.round(y - 6), 48, 32);
+    // Subtle green terminal activity flicker on Daru's center monitor
+    if (Math.floor(t * 5) % 2 === 0) {
+      ctx.fillStyle = 'rgba(100, 227, 140, 0.25)';
+      ctx.fillRect(Math.round(x + 17), Math.round(y - 1), 11, 7);
+    }
+  }
+}
+
+export function drawLabShelf(ctx, x, y, t) {
+  const shelf = getAsset('lab_shelf');
+  const boxes = getAsset('lab_boxes');
+  if (shelf) {
+    ctx.drawImage(shelf, Math.round(x), Math.round(y), 32, 32);
+  }
+  if (boxes) {
+    ctx.drawImage(boxes, Math.round(x - 10), Math.round(y + 14), 16, 16);
+  }
+}
+
+// ============================================================================
+// WING 1: ARCHITECT / LEAD SUITE FURNITURE (legacy helpers)
 // ============================================================================
 
 function drawWarmDeskLamp(ctx, x, y, t) {
@@ -581,504 +783,192 @@ export function drawWhiteboard(ctx, x, y, t) {
 }
 
 // ============================================================================
-// WING 2: EXPLORE / RESEARCH LAB FURNITURE
+// ============================================================================
+// WING 2: EXPLORE / RESEARCH LAB FURNITURE (Open-source SkyOffice / LimeZu)
 // ============================================================================
 
 export function drawCorkboard(ctx, x, y) {
-  const bigPaint = getAsset('painting_large');
-  const smPaint = getAsset('painting_small_2');
-  const wb = getAsset('whiteboard');
-  if (bigPaint && wb) {
-    ctx.drawImage(bigPaint, Math.round(x + 2), Math.round(y + 1));
-    if (smPaint) ctx.drawImage(smPaint, Math.round(x + 34), Math.round(y + 1));
-    ctx.drawImage(wb, Math.round(x + 48), Math.round(y + 1));
-    return;
-  }
-  // 80x26 detective/codebase clue pinboard with red yarn!
-  px(ctx, x, y + 2, 80, 26, OUT);
-  px(ctx, x + 1, y + 3, 78, 24, '#7d4d2c'); // wood frame
-  px(ctx, x + 3, y + 5, 74, 20, '#b88454'); // corkboard texture
-  px(ctx, x + 5, y + 7, 12, 9, '#f7f3eb'); // map note 1
-  px(ctx, x + 10, y + 7, 2, 2, '#ff595e');  // red pin
-  px(ctx, x + 24, y + 11, 14, 10, '#fff3b0'); // clue note 2
-  px(ctx, x + 30, y + 11, 2, 2, '#ff595e');
-  px(ctx, x + 45, y + 7, 13, 9, '#d6f5ff'); // doc note 3
-  px(ctx, x + 51, y + 7, 2, 2, '#ff595e');
-  px(ctx, x + 63, y + 12, 11, 9, '#f7f3eb'); // note 4
-  px(ctx, x + 68, y + 12, 2, 2, '#ff595e');
-  // Red yarn connecting the clues!
-  px(ctx, x + 12, y + 8, 12, 1, '#e04848');
-  px(ctx, x + 24, y + 9, 6, 1, '#e04848');
-  px(ctx, x + 32, y + 11, 14, 1, '#e04848');
-  px(ctx, x + 46, y + 9, 5, 1, '#e04848');
-  px(ctx, x + 53, y + 8, 10, 1, '#e04848');
-  px(ctx, x + 63, y + 10, 5, 1, '#e04848');
+  const cork = getAsset('off_corkboard');
+  const pin = getAsset('lab_pinboard');
+  const wb = getAsset('lab_whiteboard_sg');
+  if (cork) ctx.drawImage(cork, Math.round(x + 2), Math.round(y + 5), 32, 18);
+  if (pin) ctx.drawImage(pin, Math.round(x + 36), Math.round(y + 2), 16, 22);
+  if (wb) ctx.drawImage(wb, Math.round(x + 52), Math.round(y), 28, 28);
 }
 
 export function drawResearchDesk(ctx, x, y, screenMode, t) {
-  const deskImg = getAsset('desk_front');
-  if (deskImg) {
-    px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.36)');
-    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
-    drawPcSprite(ctx, x + 16, y - 5, screenMode || 'reading', t, 0);
-    const coffeeImg = getAsset('coffee');
-    if (coffeeImg) ctx.drawImage(coffeeImg, Math.round(x + 2), Math.round(y + 7));
-    return;
-  }
-  px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.38)');
-  px(ctx, x + 3, y + 22, 4, 8, '#4a3525');
-  px(ctx, x + 41, y + 22, 4, 8, '#4a3525');
-  px(ctx, x + 1, y + 8, 46, 17, OUT);
-  px(ctx, x + 2, y + 9, 44, 12, '#9e744c');
-  px(ctx, x + 2, y + 9, 44, 2, '#bd9064');
-  px(ctx, x + 2, y + 21, 44, 3, '#704e30');
-  // Docs monitor
-  drawMonitor(ctx, x + 14, y + 1, 18, 11, screenMode || 'reading', t, 0);
-  // Open reference book on left
-  px(ctx, x + 4, y + 12, 9, 6, '#f4efe6');
-  px(ctx, x + 8, y + 12, 1, 6, '#b8a894');
-  px(ctx, x + 5, y + 14, 2, 1, '#3d7be0');
-  px(ctx, x + 10, y + 14, 2, 1, '#3d7be0');
-  // Mini Desktop Globe on right!
-  px(ctx, x + 37, y + 14, 6, 3, '#8c633b'); // stand
-  px(ctx, x + 37, y + 7, 6, 6, OUT);
-  px(ctx, x + 38, y + 8, 4, 4, '#3da8e0');  // ocean
-  px(ctx, x + 39, y + 9, 2, 2, '#64e38c');  // continent
-  // Magnifying glass on desk
-  px(ctx, x + 33, y + 16, 3, 3, '#7ef2ff');
-  px(ctx, x + 35, y + 18, 2, 2, '#8c633b');
+  const desk = getAsset('lab_wood_desk');
+  const setup = getAsset('off_coding_setup');
+  const globe = getAsset('off_globe');
+  if (desk) ctx.drawImage(desk, Math.round(x), Math.round(y + 1), 48, 31);
+  if (setup) ctx.drawImage(setup, 0, 0, 66, 64, Math.round(x + 2), Math.round(y - 6), 33, 32);
+  if (globe) ctx.drawImage(globe, Math.round(x + 33), Math.round(y - 10), 15, 30);
 }
 
 export function drawBookshelf(ctx, x, y) {
-  const shelfImg = getAsset('double_bookshelf');
-  if (shelfImg) {
-    ctx.drawImage(shelfImg, Math.round(x), Math.round(y));
-    return;
-  }
-  px(ctx, x, y, 32, 30, OUT);
-  px(ctx, x + 1, y + 1, 30, 28, '#6e4328');
-  px(ctx, x + 2, y + 2, 28, 26, '#422716');
-  const bookColors = ['#e05a5a', '#53b868', '#5ce1e6', '#ffbe55', '#b388ff', '#f08c4b', '#e8d8b5'];
-  for (let shelf = 0; shelf < 3; shelf++) {
-    const sy = y + 3 + shelf * 8;
-    px(ctx, x + 2, sy + 6, 28, 2, '#7d4d2f');
-    let bx = x + 3;
-    for (let i = 0; i < 8; i++) {
-      const bw = 2 + ((i + shelf) % 2);
-      const bh = 4 + ((i * 3 + shelf) % 2);
-      if (bx + bw > x + 29) break;
-      px(ctx, bx, sy + (6 - bh), bw, bh, bookColors[(i + shelf * 3) % bookColors.length]);
-      bx += bw + 1;
-    }
+  const shelf = getAsset('off_bookshelf') || getAsset('double_bookshelf');
+  if (shelf) {
+    ctx.drawImage(shelf, Math.round(x), Math.round(y - 12), 32, 44);
   }
 }
 
 export function drawFilingCabinet(ctx, x, y) {
-  px(ctx, x + 2, y + 28, 28, 4, 'rgba(8,6,16,0.38)');
-  px(ctx, x + 2, y + 2, 28, 27, OUT);
-  px(ctx, x + 3, y + 3, 26, 25, '#5b6b73');
-  for (let i = 0; i < 3; i++) {
-    const dy = y + 5 + i * 8;
-    px(ctx, x + 5, dy, 22, 6, '#71848e');
-    px(ctx, x + 13, dy + 2, 6, 2, '#e3e8f0'); // drawer handle
+  const cab = getAsset('off_filing_cabinet');
+  if (cab) {
+    ctx.drawImage(cab, Math.round(x + 2), Math.round(y - 2), 16, 32);
+    ctx.drawImage(cab, Math.round(x + 16), Math.round(y - 2), 16, 32);
   }
-  // Stacked folders on top
-  px(ctx, x + 6, y + 0, 9, 3, '#ffdf80');
-  px(ctx, x + 17, y + 0, 8, 3, '#7ef2ff');
 }
 
 // ============================================================================
-// WING 3: DEVOPS / SERVER BUNKER FURNITURE
+// WING 3: DEVOPS / SERVER BUNKER FURNITURE (Open-source SkyOffice / LimeZu)
 // ============================================================================
 
 export function drawTelemetryWall(ctx, x, y, active, t) {
-  // 80x26 wall-mounted CI/CD pipeline & live metrics dashboard
-  px(ctx, x, y + 2, 80, 26, OUT);
-  px(ctx, x + 1, y + 3, 78, 24, '#242938');
-  px(ctx, x + 3, y + 5, 74, 20, '#0f141f');
-  // Animated CPU / Pipeline Bars
-  const barColors = ['#64e38c', '#5ce1e6', '#ffbe55', '#64e38c', '#ff9248', '#5ce1e6', '#64e38c'];
-  for (let i = 0; i < 7; i++) {
-    const h = 4 + Math.floor((Math.sin(t * (active ? 6 : 2) + i * 1.1) + 1) * 6);
-    px(ctx, x + 6 + i * 6, y + 22 - h, 4, h, barColors[i]);
+  const mon = getAsset('off_telemetry_wall');
+  if (mon) {
+    ctx.drawImage(mon, Math.round(x + 4), Math.round(y - 2), 34, 34);
+    ctx.drawImage(mon, Math.round(x + 42), Math.round(y - 2), 34, 34);
+    // Subtle live telemetry LED bars inside the dark LimeZu widescreen glass
+    const speed = active ? 6 : 2;
+    const cols = ['#64e38c', '#5ce1e6', '#ffbe55', '#64e38c', '#ff9248'];
+    for (let i = 0; i < 5; i++) {
+      const h = 3 + Math.floor((Math.sin(t * speed + i * 1.2) + 1) * 4);
+      px(ctx, x + 9 + i * 5, y + 20 - h, 3, h, cols[i]);
+    }
+    const barW = 6 + (Math.floor(t * (active ? 8 : 3)) % 14);
+    px(ctx, x + 48, y + 12, barW, 2, '#64e38c');
+    px(ctx, x + 48, y + 16, 18, 2, '#5ce1e6');
+    px(ctx, x + 48, y + 20, 12, 2, '#ffbe55');
   }
-  // Pipeline status pills on right half
-  px(ctx, x + 52, y + 7, 22, 4, '#1b4a2e');
-  px(ctx, x + 54, y + 8, 14, 2, '#64e38c');
-  px(ctx, x + 52, y + 13, 22, 4, '#473314');
-  px(ctx, x + 54, y + 14, Math.floor(8 + (t * 4) % 10), 2, '#ffbe55');
-  px(ctx, x + 52, y + 19, 22, 4, '#163547');
-  px(ctx, x + 54, y + 20, 16, 2, '#5ce1e6');
 }
 
 export function drawOpsConsole(ctx, x, y, screenMode, t) {
-  const deskImg = getTintedAsset('desk_front', '#1c2438', 0.56);
-  if (deskImg) {
-    px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.42)');
-    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
-    drawPcSprite(ctx, x + 1, y - 5, screenMode || 'terminal', t, 0);
-    drawPcSprite(ctx, x + 16, y - 5, screenMode || 'terminal', t, 1);
-    drawPcSprite(ctx, x + 31, y - 5, screenMode || 'terminal', t, 2);
-    return;
-  }
-  // Industrial charcoal metal command console with triple terminal screens
-  px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.45)');
-  px(ctx, x + 3, y + 22, 4, 8, '#1b202e');
-  px(ctx, x + 41, y + 22, 4, 8, '#1b202e');
-  px(ctx, x + 1, y + 8, 46, 17, OUT);
-  px(ctx, x + 2, y + 9, 44, 12, '#353d52');
-  px(ctx, x + 2, y + 9, 44, 2, '#4d5875');
-  px(ctx, x + 2, y + 21, 44, 3, '#222838');
-  // Yellow hazard stripe along front edge
-  for (let i = 0; i < 40; i += 8) {
-    px(ctx, x + 4 + i, y + 22, 4, 1, '#ffbe55');
-  }
-  // Triple monitors!
-  drawMonitor(ctx, x + 3, y + 2, 13, 10, screenMode || 'terminal', t, 0);
-  drawMonitor(ctx, x + 17, y + 1, 14, 11, screenMode || 'terminal', t, 1);
-  drawMonitor(ctx, x + 32, y + 2, 13, 10, screenMode || 'terminal', t, 2);
-  // Keyboard + blinking amber beacon
-  px(ctx, x + 15, y + 15, 16, 4, '#1a1e2b');
-  px(ctx, x + 16, y + 16, 14, 2, '#ffbe55');
-  const beaconOn = Math.floor(t * 4) % 2 === 0;
-  px(ctx, x + 4, y + 15, 4, 4, beaconOn ? '#ff9248' : '#7a3f1a');
+  const desk = getAsset('lab_dark_desk');
+  const setup = getAsset('off_ops_setup');
+  if (desk) ctx.drawImage(desk, Math.round(x), Math.round(y + 1), 48, 31);
+  if (setup) ctx.drawImage(setup, Math.round(x), Math.round(y - 6), 48, 32);
 }
 
 export function drawServerRack(ctx, x, y, active, t, idx = 0) {
-  px(ctx, x + 2, y + 28, 28, 4, 'rgba(8,6,16,0.45)');
-  px(ctx, x + 2, y + 1, 28, 28, OUT);
-  px(ctx, x + 3, y + 2, 26, 26, '#232838');
-  px(ctx, x + 4, y + 3, 24, 24, '#181c29');
-  for (let i = 0; i < 4; i++) {
-    const by = y + 4 + i * 6;
-    px(ctx, x + 5, by, 22, 5, '#2b3247');
-    px(ctx, x + 6, by + 1, 12, 3, '#171b26');
+  const rack = getAsset('off_server_rack');
+  if (rack) {
+    ctx.drawImage(rack, Math.round(x + 3), Math.round(y - 10), 26, 42);
     const speed = active ? 9 : 2.5;
-    const on1 = Math.floor(t * speed + i * 2 + idx * 3) % 3 !== 0;
-    const on2 = Math.floor(t * (speed * 1.4) + i * 5 + idx) % 2 === 0;
-    px(ctx, x + 20, by + 2, 2, 1, on1 ? '#64e38c' : '#1f422b');
-    px(ctx, x + 23, by + 2, 2, 1, on2 ? (active ? '#ffbe55' : '#5ce1e6') : '#243547');
+    for (let i = 0; i < 3; i++) {
+      const on1 = Math.floor(t * speed + i * 2 + idx * 3) % 3 !== 0;
+      const on2 = Math.floor(t * (speed * 1.3) + i * 5 + idx) % 2 === 0;
+      px(ctx, x + 22, y + 4 + i * 5, 1, 1, on1 ? '#64e38c' : '#1f422b');
+      px(ctx, x + 24, y + 4 + i * 5, 1, 1, on2 ? (active ? '#ffbe55' : '#5ce1e6') : '#243547');
+    }
   }
 }
 
 export function drawUpsRack(ctx, x, y, t) {
-  px(ctx, x + 2, y + 28, 28, 4, 'rgba(8,6,16,0.42)');
-  px(ctx, x + 3, y + 6, 26, 23, OUT);
-  px(ctx, x + 4, y + 7, 24, 21, '#2a3040');
-  // Patch cables + battery gauge
-  px(ctx, x + 6, y + 10, 20, 4, '#171b26');
-  px(ctx, x + 7, y + 11, 4, 2, '#ffbe55');
-  px(ctx, x + 13, y + 11, 4, 2, '#5ce1e6');
-  px(ctx, x + 19, y + 11, 4, 2, '#ff6b9d');
-  // Battery bar
-  px(ctx, x + 6, y + 18, 20, 6, '#171b26');
-  const charge = 12 + (Math.floor(t * 2) % 6);
-  px(ctx, x + 7, y + 19, charge, 4, '#64e38c');
+  const ups = getAsset('off_ups_rack');
+  if (ups) {
+    ctx.drawImage(ups, Math.round(x + 2), Math.round(y - 4), 16, 32);
+    ctx.drawImage(ups, Math.round(x + 15), Math.round(y - 4), 16, 32);
+    px(ctx, x + 9, y + 6, 2, 1, Math.floor(t * 3) % 2 ? '#64e38c' : '#245233');
+    px(ctx, x + 22, y + 6, 2, 1, '#5ce1e6');
+  }
 }
 
 // ============================================================================
-// WING 4: CODING STUDIO FURNITURE
+// WING 4: CODING STUDIO FURNITURE (Open-source SkyOffice / LimeZu)
 // ============================================================================
 
 export function drawCodingDesk(ctx, x, y, screenMode, t) {
-  const deskImg = getTintedAsset('desk_front', '#472b24', 0.40);
-  if (deskImg) {
-    px(ctx, x + 2, y + 27, 44, 5, 'rgba(18,10,12,0.40)');
-    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
-    // Warm cozy studio under-desk amber strip
-    const warmLed = Math.floor(t * 1.5 + x) % 2 === 0 ? '#ffbd59' : '#f29c6b';
-    px(ctx, x + 3, y + 25, 42, 1, warmLed);
-    drawPcSprite(ctx, x + 7, y - 5, screenMode || 'coding', t, 0);
-    drawPcSprite(ctx, x + 24, y - 5, screenMode || 'coding', t, 1);
-    const coffeeImg = getAsset('coffee');
-    if (coffeeImg) ctx.drawImage(coffeeImg, Math.round(x + 34), Math.round(y + 7));
-    drawWarmDeskLamp(ctx, x + 2, y + 7, t);
-    return;
-  }
-  // Sleek dark indie dev desk with glowing RGB strip + ultrawide code screens!
-  px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.42)');
-  px(ctx, x + 3, y + 22, 4, 8, '#1b1a29');
-  px(ctx, x + 41, y + 22, 4, 8, '#1b1a29');
-  px(ctx, x + 1, y + 8, 46, 17, OUT);
-  px(ctx, x + 2, y + 9, 44, 12, '#2d2a42');
-  px(ctx, x + 2, y + 9, 44, 2, '#423e61');
-  px(ctx, x + 2, y + 21, 44, 3, '#1f1d2e');
-  // Neon RGB edge strip!
-  const rgb = Math.floor(t * 2 + x) % 2 === 0 ? '#5ce1e6' : '#64e38c';
-  px(ctx, x + 2, y + 21, 44, 1, rgb);
-  // Dual coding monitors
-  drawMonitor(ctx, x + 5, y + 1, 18, 11, screenMode || 'coding', t, 0);
-  drawMonitor(ctx, x + 25, y + 2, 15, 10, screenMode || 'coding', t, 1);
-  // RGB Mechanical Keyboard + mouse + energy drink can
-  px(ctx, x + 12, y + 15, 15, 4, '#14121f');
-  px(ctx, x + 13, y + 16, 4, 2, '#ff6b9d');
-  px(ctx, x + 17, y + 16, 4, 2, '#5ce1e6');
-  px(ctx, x + 21, y + 16, 5, 2, '#64e38c');
-  px(ctx, x + 30, y + 16, 3, 3, '#423e61');
-  // Energy drink can
-  px(ctx, x + 41, y + 12, 3, 5, '#64e38c');
-  px(ctx, x + 41, y + 12, 3, 1, '#e6edf7');
+  const desk = getAsset('off_coding_desk');
+  const setup = getAsset('off_coding_setup');
+  if (desk) ctx.drawImage(desk, Math.round(x), Math.round(y + 1), 48, 31);
+  if (setup) ctx.drawImage(setup, Math.round(x), Math.round(y - 6), 48, 32);
 }
 
 export function drawMiniFridge(ctx, x, y, t) {
-  px(ctx, x + 1, y + 27, 14, 4, 'rgba(8,6,16,0.4)');
-  px(ctx, x + 1, y + 6, 14, 22, OUT);
-  px(ctx, x + 2, y + 7, 12, 20, '#272b3d');
-  // Glass door glowing cyan with energy drink cans!
-  px(ctx, x + 3, y + 9, 10, 15, '#133042');
-  px(ctx, x + 4, y + 11, 3, 4, '#64e38c');
-  px(ctx, x + 8, y + 11, 3, 4, '#5ce1e6');
-  px(ctx, x + 4, y + 17, 3, 4, '#ff6b9d');
-  px(ctx, x + 8, y + 17, 3, 4, '#ffbe55');
-  if (Math.floor(t * 2) % 2 === 0) px(ctx, x + 3, y + 9, 10, 1, '#5ce1e6');
+  const fridge = getAsset('off_mini_fridge');
+  if (fridge) {
+    ctx.drawImage(fridge, Math.round(x - 4), Math.round(y), 24, 32);
+  }
 }
 
 export function drawNeonSign(ctx, x, y, t) {
-  // Glowing `</>` pixel neon sign on Coding Studio glass divider
-  const pulse = Math.sin(t * 3) > -0.6;
-  px(ctx, x + 2, y + 2, 28, 11, '#141224');
-  const c1 = pulse ? '#5ce1e6' : '#327b80';
-  const c2 = pulse ? '#ff6b9d' : '#80324c';
-  // `<`
-  px(ctx, x + 8, y + 4, 2, 1, c1);
-  px(ctx, x + 6, y + 6, 2, 2, c1);
-  px(ctx, x + 8, y + 9, 2, 1, c1);
-  // `/`
-  px(ctx, x + 16, y + 4, 2, 2, c2);
-  px(ctx, x + 14, y + 6, 2, 2, c2);
-  px(ctx, x + 12, y + 8, 2, 2, c2);
-  // `>`
-  px(ctx, x + 20, y + 4, 2, 1, c1);
-  px(ctx, x + 22, y + 6, 2, 2, c1);
-  px(ctx, x + 20, y + 9, 2, 1, c1);
+  const sign = getAsset('lab_pinboard');
+  if (sign) {
+    ctx.drawImage(sign, Math.round(x + 8), Math.round(y - 2), 16, 16);
+  }
 }
 
 // ============================================================================
-// WING 5: QA & REVIEW LAB FURNITURE
+// WING 5: QA & REVIEW LAB FURNITURE (Open-source SkyOffice / LimeZu)
 // ============================================================================
 
 export function drawQaBench(ctx, x, y, screenMode, t) {
-  const deskImg = getTintedAsset('desk_front', '#d5e4f5', 0.42);
-  if (deskImg) {
-    px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.36)');
-    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
-    drawPcSprite(ctx, x + 7, y - 5, screenMode === 'error' ? 'error' : (screenMode || 'coding'), t, 0);
-    drawPcSprite(ctx, x + 24, y - 5, screenMode === 'error' ? 'error' : (screenMode || 'reading'), t, 1);
-    return;
-  }
-  // Crisp white/steel QA testing lab bench with Pass/Fail monitors
-  px(ctx, x + 2, y + 27, 44, 5, 'rgba(8,6,16,0.38)');
-  px(ctx, x + 3, y + 22, 4, 8, '#465266');
-  px(ctx, x + 41, y + 22, 4, 8, '#465266');
-  px(ctx, x + 1, y + 8, 46, 17, OUT);
-  px(ctx, x + 2, y + 9, 44, 12, '#cfd8e3');
-  px(ctx, x + 2, y + 9, 44, 2, '#eef3f8');
-  px(ctx, x + 2, y + 21, 44, 3, '#8b99ad');
-  // Test Suite Runner Monitors
-  drawMonitor(ctx, x + 6, y + 1, 17, 11, screenMode === 'error' ? 'error' : 'qa', t, 0);
-  drawMonitor(ctx, x + 25, y + 2, 15, 10, screenMode === 'error' ? 'error' : 'qa', t, 1);
-  // Checklist clipboard + red/green test indicator lights
-  px(ctx, x + 4, y + 13, 6, 7, '#a87043');
-  px(ctx, x + 5, y + 14, 4, 5, '#ffffff');
-  px(ctx, x + 14, y + 15, 14, 4, '#2b3242');
-  px(ctx, x + 39, y + 14, 3, 3, '#64e38c');
-  px(ctx, x + 43, y + 14, 2, 3, Math.floor(t * 3) % 4 === 0 ? '#ff595e' : '#592025');
+  const desk = getAsset('off_qa_desk');
+  const setup = getAsset('off_ops_setup');
+  if (desk) ctx.drawImage(desk, Math.round(x), Math.round(y + 1), 48, 31);
+  if (setup) ctx.drawImage(setup, Math.round(x), Math.round(y - 6), 48, 32);
 }
 
 export function drawDeviceRack(ctx, x, y, t) {
-  // Multi-device test stand (tablets, phones & mini monitor)
-  px(ctx, x + 2, y + 27, 28, 4, 'rgba(8,6,16,0.38)');
-  px(ctx, x + 2, y + 3, 28, 25, OUT);
-  px(ctx, x + 3, y + 4, 26, 23, '#4e5b6e');
-  // Top shelf: 3 smartphones testing UI
-  px(ctx, x + 4, y + 13, 24, 2, '#8b99ad');
-  for (let i = 0; i < 3; i++) {
-    const pxX = x + 6 + i * 7;
-    px(ctx, pxX, y + 6, 5, 7, '#181c29');
-    const col = (Math.floor(t * 2) + i) % 3 === 0 ? '#64e38c' : '#5ce1e6';
-    px(ctx, pxX + 1, y + 7, 3, 5, col);
+  const rack = getAsset('off_device_rack');
+  if (rack) {
+    ctx.drawImage(rack, Math.round(x), Math.round(y), 32, 32);
   }
-  // Bottom shelf: 2 tablets
-  px(ctx, x + 4, y + 24, 24, 2, '#8b99ad');
-  px(ctx, x + 5, y + 16, 9, 7, '#181c29');
-  px(ctx, x + 6, y + 17, 7, 5, '#ff85a8');
-  px(ctx, x + 17, y + 16, 9, 7, '#181c29');
-  px(ctx, x + 18, y + 17, 7, 5, '#64e38c');
 }
 
 export function drawBugBoard(ctx, x, y) {
-  // Standing QA Bug Tracker easel
-  px(ctx, x + 3, y + 26, 10, 4, 'rgba(8,6,16,0.35)');
-  px(ctx, x + 4, y + 20, 2, 8, '#5e4633');
-  px(ctx, x + 10, y + 20, 2, 8, '#5e4633');
-  px(ctx, x + 1, y + 6, 14, 16, OUT);
-  px(ctx, x + 2, y + 7, 12, 14, '#eef2f5');
-  // Bug cards (red/green checks)
-  px(ctx, x + 4, y + 9, 3, 3, '#64e38c');
-  px(ctx, x + 8, y + 10, 4, 1, '#5a6375');
-  px(ctx, x + 4, y + 14, 3, 3, '#ff595e');
-  px(ctx, x + 8, y + 15, 4, 1, '#5a6375');
+  const board = getAsset('off_bug_board');
+  if (board) {
+    ctx.drawImage(board, Math.round(x), Math.round(y + 4), 16, 24);
+  }
 }
 
 // ============================================================================
-// WING 6: CAFE & COZY LOUNGE FURNITURE
+// WING 6: CAFE & COZY LOUNGE FURNITURE (Open-source SkyOffice / LimeZu)
 // ============================================================================
 
 export function drawCoffeeBar(ctx, x, y, t) {
-  const deskImg = getAsset('desk_front');
-  const smTable = getAsset('small_table');
+  const counter = getAsset('off_coffee_counter');
+  const espresso = getAsset('off_espresso');
   const coffeeImg = getAsset('coffee');
   const potImg = getAsset('pot');
-  if (deskImg) {
-    px(ctx, x + 1, y + 28, 62, 4, 'rgba(8,6,16,0.38)');
-    ctx.drawImage(deskImg, Math.round(x), Math.round(y));
-    if (smTable) {
-      ctx.drawImage(smTable, 16, 0, 16, 32, Math.round(x + 48), Math.round(y), 16, 32);
-    }
-    if (coffeeImg) {
-      ctx.drawImage(coffeeImg, Math.round(x + 8), Math.round(y + 4));
-      ctx.drawImage(coffeeImg, Math.round(x + 26), Math.round(y + 6));
-    }
-    if (potImg) ctx.drawImage(potImg, Math.round(x + 44), Math.round(y + 6));
-    const steamOff = Math.floor(t * 4) % 3;
-    px(ctx, x + 18, y + 1 - steamOff, 1, 2, 'rgba(255,255,255,0.55)');
-    px(ctx, x + 20, y - ((steamOff + 1) % 3), 1, 2, 'rgba(255,255,255,0.45)');
-    return;
+  if (counter) {
+    ctx.drawImage(counter, Math.round(x), Math.round(y), 48, 32);
+    ctx.drawImage(counter, 48, 0, 48, 64, Math.round(x + 40), Math.round(y), 24, 32);
   }
-  px(ctx, x + 1, y + 28, 62, 4, 'rgba(8,6,16,0.4)');
-  px(ctx, x + 1, y + 8, 62, 21, OUT);
-  px(ctx, x + 2, y + 9, 60, 12, '#b87d4b');
-  px(ctx, x + 2, y + 9, 60, 2, '#d69d6b');
-  px(ctx, x + 2, y + 21, 60, 7, '#694025');
-  for (let i = 0; i < 6; i++) px(ctx, x + 8 + i * 9, y + 22, 1, 5, '#4d2d18');
-
-  px(ctx, x + 6, y + 1, 14, 13, OUT);
-  px(ctx, x + 7, y + 2, 12, 11, '#c94646');
-  px(ctx, x + 8, y + 3, 10, 3, '#e86868');
-  px(ctx, x + 9, y + 7, 8, 5, '#2b2838');
-  px(ctx, x + 12, y + 9, 3, 3, '#f7f3eb');
-  const steamOff = Math.floor(t * 4) % 3;
-  px(ctx, x + 12, y - 1 - steamOff, 1, 2, 'rgba(255,255,255,0.55)');
-  px(ctx, x + 14, y - 2 - ((steamOff + 1) % 3), 1, 2, 'rgba(255,255,255,0.45)');
-
-  px(ctx, x + 26, y + 10, 5, 4, '#f7f3eb');
-  px(ctx, x + 33, y + 11, 5, 3, '#7ef2ff');
-  px(ctx, x + 44, y + 10, 12, 5, '#f4efe6');
-  px(ctx, x + 46, y + 11, 3, 3, '#e89d48');
-  px(ctx, x + 51, y + 11, 3, 3, '#ff85a8');
+  if (espresso) ctx.drawImage(espresso, Math.round(x + 5), Math.round(y - 12), 16, 32);
+  if (coffeeImg) ctx.drawImage(coffeeImg, Math.round(x + 26), Math.round(y + 2));
+  if (potImg) ctx.drawImage(potImg, Math.round(x + 44), Math.round(y + 2));
 }
 
 export function drawSofa(ctx, x, y) {
-  const sofaImg = getAsset('sofa_front');
-  const benchImg = getAsset('bench_cushioned');
-  if (sofaImg) {
-    px(ctx, x + 2, y + 24, 44, 5, 'rgba(8,6,16,0.34)');
-    ctx.drawImage(sofaImg, Math.round(x), Math.round(y + 10));
-    if (benchImg) ctx.drawImage(benchImg, Math.round(x + 32), Math.round(y + 10));
-    return;
+  const sofa = getAsset('off_lounge_sofa');
+  if (sofa) {
+    ctx.drawImage(sofa, Math.round(x + 2), Math.round(y), 44, 32);
   }
-  px(ctx, x + 2, y + 26, 44, 5, 'rgba(8,6,16,0.38)');
-  px(ctx, x + 1, y + 6, 46, 21, OUT);
-  px(ctx, x + 2, y + 7, 44, 9, '#2b6f75');
-  px(ctx, x + 3, y + 8, 42, 3, '#3b8f96');
-  px(ctx, x + 5, y + 15, 18, 9, '#39888f');
-  px(ctx, x + 25, y + 15, 18, 9, '#39888f');
-  px(ctx, x + 2, y + 12, 4, 13, '#22595e');
-  px(ctx, x + 42, y + 12, 4, 13, '#22595e');
-  px(ctx, x + 7, y + 12, 5, 5, '#ffbe55');
-  px(ctx, x + 36, y + 12, 5, 5, '#ff6b9d');
 }
 
 export function drawArcade(ctx, x, y, t, style = 'blaster', hovered = false) {
-  const themes = {
-    blaster: {
-      hover: '#5ce1e6',
-      body: '#3e2466',
-      side: '#291647',
-      trim: '#5ce1e6',
-      marqueeBg: '#ff6b9d',
-      marqueeAccent: '#5ce1e6',
-      joy: '#ff595e',
-      btn1: '#5ce1e6',
-      btn2: '#ffbe55',
-    },
-    snake: {
-      hover: '#64e38c',
-      body: '#1f4f46',
-      side: '#13332d',
-      trim: '#64e38c',
-      marqueeBg: '#64e38c',
-      marqueeAccent: '#ffbe55',
-      joy: '#ffbe55',
-      btn1: '#64e38c',
-      btn2: '#ff6b9d',
-    },
+  const tintMap = {
+    blaster: { hover: '#5ce1e6', tint: '#5c42b8', alpha: 0.24 },
+    snake:   { hover: '#64e38c', tint: '#289c64', alpha: 0.26 },
   };
-  const th = themes[style] || themes.blaster;
-
-  // Drop shadow on arcade carpet
-  px(ctx, x + 3, y + 28, 26, 4, 'rgba(8,6,16,0.48)');
-
-  // Interactive hover outline glow
+  const cfg = tintMap[style] || tintMap.blaster;
   if (hovered) {
-    px(ctx, x + 3, y - 2, 26, 32, th.hover);
+    px(ctx, x + 5, y - 2, 22, 34, cfg.hover);
   }
-
-  // Cabinet outer shell & side molding
-  px(ctx, x + 4, y - 1, 24, 30, OUT);
-  px(ctx, x + 5, y, 22, 28, th.body);
-  px(ctx, x + 5, y, 2, 28, th.side);
-  px(ctx, x + 25, y, 2, 28, th.side);
-  // T-molding neon edge stripe
-  px(ctx, x + 6, y + 1, 1, 26, th.trim);
-  px(ctx, x + 25, y + 1, 1, 26, th.trim);
-
-  // Lit overhead marquee header
-  px(ctx, x + 7, y + 1, 18, 5, th.marqueeBg);
-  px(ctx, x + 8, y + 2, 16, 3, th.marqueeAccent);
-  const pulse = Math.sin(t * 4 + x) > 0;
-  px(ctx, x + 9, y + 3, 14, 1, pulse ? '#fff7d6' : th.marqueeBg);
-
-  // Recessed CRT screen bezel + animated attract-mode screen
-  px(ctx, x + 7, y + 7, 18, 12, '#0b0a14');
-  px(ctx, x + 8, y + 8, 16, 10, '#131124');
-
-  if (style === 'snake') {
-    // Glowing green grid snake chasing blinking ruby apple
-    const step = Math.floor(t * 4) % 8;
-    const sx = x + 9 + (step % 6);
-    px(ctx, sx, y + 12, 5, 2, '#64e38c');
-    px(ctx, sx + 4, y + 12, 2, 2, '#b8ffcf');
-    px(ctx, x + 19, y + 10 + (step % 2), 2, 2, Math.floor(t * 6) % 2 ? '#ff595e' : '#ff99a8');
-    px(ctx, x + 9, y + 9, 4, 1, '#31574c');
-  } else {
-    // Space shooter: alien invaders + player ship + laser shot
-    const shipX = x + 9 + Math.floor((Math.sin(t * 3.2) + 1) * 6);
-    px(ctx, shipX, y + 15, 3, 2, '#5ce1e6');
-    const laserY = y + 14 - (Math.floor(t * 14) % 6);
-    px(ctx, shipX + 1, laserY, 1, 2, '#ffdf5e');
-    const alienOff = Math.floor(t * 2) % 2;
-    px(ctx, x + 10 + alienOff, y + 9, 2, 2, '#ff6b9d');
-    px(ctx, x + 15 + alienOff, y + 9, 2, 2, '#b388ff');
-    px(ctx, x + 20 - alienOff, y + 10, 2, 2, '#ffbe55');
+  const key = style === 'snake' ? 'off_arcade_2' : 'off_arcade_1';
+  const cab = getTintedAsset(key, cfg.tint, cfg.alpha) || getAsset(key);
+  if (cab) {
+    ctx.drawImage(cab, Math.round(x + 6), Math.round(y - 2), 20, 34);
+    // Subtle live screen glow on the real LimeZu arcade CRT!
+    const pulse = 0.25 + Math.sin(t * 5 + x) * 0.14;
+    ctx.fillStyle = style === 'snake'
+      ? `rgba(100, 227, 140, ${pulse.toFixed(2)})`
+      : `rgba(92, 225, 230, ${pulse.toFixed(2)})`;
+    ctx.fillRect(Math.round(x + 9), Math.round(y + 9), 14, 7);
   }
-
-  // CRT glass shine pixel
-  px(ctx, x + 9, y + 9, 1, 3, 'rgba(255,255,255,0.22)');
-
-  // Angled control deck + joystick + buttons
-  px(ctx, x + 6, y + 19, 20, 4, '#241d33');
-  px(ctx, x + 6, y + 19, 20, 1, '#3c3154');
-  px(ctx, x + 9, y + 18, 2, 2, th.joy);
-  px(ctx, x + 10, y + 20, 1, 2, '#9c92b8');
-  px(ctx, x + 16, y + 20, 2, 2, th.btn1);
-  px(ctx, x + 19, y + 20, 2, 2, th.btn2);
-  px(ctx, x + 22, y + 20, 2, 1, '#ffbe55');
-
-  // Lower coin door with glowing red 25c insert slot
-  px(ctx, x + 10, y + 24, 12, 4, '#181424');
-  px(ctx, x + 12, y + 25, 3, 2, pulse ? '#ff6b6b' : '#b8323c');
-  px(ctx, x + 17, y + 25, 3, 2, '#3a3352');
 }
 
 export function drawArcadeNeonSign(ctx, x, y, t) {
@@ -1093,7 +983,6 @@ export function drawArcadeNeonSign(ctx, x, y, t) {
   px(ctx, x + 3, y + 2, 58, 1, cAlt);
   px(ctx, x + 3, y + 11, 58, 1, cMain);
 
-  // Tiny 4x6 pixel glyphs for "A R C A D E"
   const letters = {
     A: ['0110', '1001', '1111', '1001', '1001'],
     R: ['1110', '1001', '1110', '1010', '1001'],
@@ -1117,31 +1006,17 @@ export function drawArcadeNeonSign(ctx, x, y, t) {
       }
     }
   }
-  // Flanking pixel stars
   px(ctx, x + 7, y + 6, 2, 2, cGold);
   px(ctx, x + 55, y + 6, 2, 2, cGold);
 }
 
 export function drawPlant(ctx, x, y, t) {
-  const variants = ['plant_1', 'plant_2', 'cactus'];
+  const variants = ['off_plant_1', 'off_plant_2'];
   const key = variants[Math.abs(Math.round(x / 16) + Math.round(y / 16)) % variants.length];
-  const plantImg = getAsset(key);
+  const plantImg = getAsset(key) || getAsset('plant_1');
   if (plantImg) {
-    px(ctx, x + 3, y + 28, 10, 3, 'rgba(8,6,16,0.32)');
-    ctx.drawImage(plantImg, Math.round(x), Math.round(y));
-    return;
+    ctx.drawImage(plantImg, Math.round(x), Math.round(y), 16, 32);
   }
-  px(ctx, x + 3, y + 27, 10, 3, 'rgba(8,6,16,0.35)');
-  px(ctx, x + 4, y + 20, 8, 8, OUT);
-  px(ctx, x + 5, y + 21, 6, 6, '#c7643c');
-  px(ctx, x + 4, y + 19, 8, 2, '#de7a50');
-  const sway = Math.sin(t * 1.5 + x) > 0.5 ? 1 : 0;
-  px(ctx, x + 5, y + 10, 6, 10, '#2a7d46');
-  px(ctx, x + 2 + sway, y + 12, 5, 5, '#3da85e');
-  px(ctx, x + 9 + sway, y + 11, 5, 5, '#3da85e');
-  px(ctx, x + 5 + sway, y + 7, 6, 5, '#59cc78');
-  px(ctx, x + 3, y + 16, 4, 3, '#226639');
-  px(ctx, x + 10, y + 15, 4, 3, '#226639');
 }
 
 // ============================================================================

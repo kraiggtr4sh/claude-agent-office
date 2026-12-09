@@ -2,7 +2,7 @@
 // Rust / src/watcher.rs / rustc 1.98+ / 64-bit / cross-platform
 // Polls ~/.claude/projects/**/*.jsonl transcripts to sync live Claude Code sessions and subagents.
 
-use crate::state::{OfficeHub, TranscriptEvent};
+use crate::state::{is_quota_error_text, OfficeHub, TranscriptEvent};
 use crate::util::{home_dir, mtime_ms, now_ms, parse_iso_ms, path_basename, summarize_tool_input, truncate_chars};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -209,6 +209,32 @@ impl ClaudeWatcher {
             .and_then(|v| v.as_str())
             .and_then(parse_iso_ms)
             .unwrap_or_else(now_ms);
+
+        // Detect Claude API quota / rate-limit errors -> auto-shift to Steins;Gate 0 Beta Worldline!
+        let is_api_err = map.get("isApiErrorMessage").and_then(|v| v.as_bool()).unwrap_or(false);
+        let raw_err = map
+            .get("error")
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        if is_api_err || (!raw_err.is_empty() && is_quota_error_text(&raw_err)) {
+            let text_blob = format!("{} {}", raw_err, map.get("message").map(|v| v.to_string()).unwrap_or_default());
+            if is_quota_error_text(&text_blob) {
+                self.hub.handle_transcript_event(TranscriptEvent {
+                    provider: "claude".to_string(),
+                    kind: "quota_exhausted".to_string(),
+                    session_id,
+                    agent_id,
+                    project,
+                    model: None,
+                    tool: None,
+                    detail: Some("Claude quota exhausted — Beta Worldline 1.130205".to_string()),
+                    subagent_type: None,
+                    ts,
+                    is_replay,
+                });
+                return;
+            }
+        }
 
         match map.get("type").and_then(|v| v.as_str()) {
             Some("user") => {

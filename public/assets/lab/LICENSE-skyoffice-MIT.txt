@@ -1,0 +1,10 @@
+Future Gadget Lab 2D Pixel Art Assets Attribution
+
+Interior furniture, electronics, curtains, rugs, and wall prop PNGs in this folder
+were sourced from the open-source SkyOffice project (MIT License):
+  https://github.com/kevinshen56714/SkyOffice
+Originally styled from LimeZu's Modern Interiors / Modern Office pixel-art sets.
+
+Character base sprites (okabe_sheet.png, okabe_zero_sheet.png, daru_sheet.png)
+were adapted from open-source LimeZu/AgentFleet character sprite sheets:
+  https://github.com/DBell-workshop/AgentFleet
