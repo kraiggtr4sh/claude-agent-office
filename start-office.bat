@@ -1,24 +1,22 @@
 @echo off
-title Claude Agent Virtual Office
-set PORT=3847
-set URL=http://127.0.0.1:%PORT%
+REM C:\Users\lamng\claude-agent-office\start-office.bat
+REM Windows Batch / start-office.bat / cmd.exe / Windows 10/11
+REM Launches Agent Virtual Office (Rust) silently and opens a frameless Edge/Chrome window.
+setlocal
 
-REM Check if server is already listening on port 3847
-powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri '%URL%/api/state' -TimeoutSec 1; exit 0 } catch { exit 1 }"
-if %errorlevel% neq 0 (
-  echo Starting Agent Virtual Office server...
-  start /min "Agent Office Server" cmd /c "cd /d %~dp0 && node server.mjs"
-  timeout /t 1 /nobreak >nul
+set "BIN=%~dp0target\release\agent-office-app.exe"
+if not exist "%BIN%" (
+  echo Building Agent Virtual Office ^(Rust release^)...
+  pushd "%~dp0"
+  cargo build --release
+  set "RC=%errorlevel%"
+  popd
+  if %RC% neq 0 (
+    echo [error] cargo build --release failed ^(code %RC%^).
+    pause
+    exit /b %RC%
+  )
 )
 
-REM Open in frameless app window (Edge or Chrome), fallback to default browser
-set EDGE="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-set CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"
-
-if exist %EDGE% (
-  start "" %EDGE% --app=%URL% --window-size=1180,760
-) else if exist %CHROME% (
-  start "" %CHROME% --app=%URL% --window-size=1180,760
-) else (
-  start "" %URL%
-)
+start "" "%BIN%"
+exit /b 0

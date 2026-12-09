@@ -184,7 +184,7 @@ export function getDisplayFishName(fish, provider = 'claude') {
 }
 
 const WATER_TOP = 34;
-const SAND_Y = 274;
+const SAND_Y = WORLD_H - 46;
 const OUT = '#131020';
 
 function px(ctx, x, y, w, h, color) {
@@ -283,13 +283,13 @@ export class AquariumEngine {
 
     // Pre-generate kelp & sea grass sprite placements along the seabed
     this.kelp = [
-      { x: 32,  h: 86, phase: 0.2, color: '#2b8a57', sprite: 'aq_kelp_tall',      flip: false },
-      { x: 60,  h: 42, phase: 1.4, color: '#39a86b', sprite: 'aq_seagrass_short', flip: false },
-      { x: 118, h: 62, phase: 2.1, color: '#24754a', sprite: 'aq_seagrass_med',   flip: false },
-      { x: 204, h: 42, phase: 3.0, color: '#2b8a57', sprite: 'aq_seagrass_short', flip: true },
-      { x: 382, h: 62, phase: 0.8, color: '#2b8a57', sprite: 'aq_seagrass_med',   flip: true },
-      { x: 458, h: 86, phase: 1.9, color: '#39a86b', sprite: 'aq_kelp_tall',      flip: true },
-      { x: 484, h: 42, phase: 2.8, color: '#24754a', sprite: 'aq_seagrass_short', flip: false },
+      { x: 32,             h: 86, phase: 0.2, color: '#2b8a57', sprite: 'aq_kelp_tall',      flip: false },
+      { x: 60,             h: 42, phase: 1.4, color: '#39a86b', sprite: 'aq_seagrass_short', flip: false },
+      { x: 118,            h: 62, phase: 2.1, color: '#24754a', sprite: 'aq_seagrass_med',   flip: false },
+      { x: 204,            h: 42, phase: 3.0, color: '#2b8a57', sprite: 'aq_seagrass_short', flip: true },
+      { x: WORLD_W - 130,  h: 62, phase: 0.8, color: '#2b8a57', sprite: 'aq_seagrass_med',   flip: true },
+      { x: WORLD_W - 54,   h: 86, phase: 1.9, color: '#39a86b', sprite: 'aq_kelp_tall',      flip: true },
+      { x: WORLD_W - 28,   h: 42, phase: 2.8, color: '#24754a', sprite: 'aq_seagrass_short', flip: false },
     ];
     this.pebbles = Array.from({ length: 28 }, (_, i) => ({
       x: (i * 37 + 19) % (WORLD_W - 24) + 12,
@@ -312,6 +312,11 @@ export class AquariumEngine {
     this.dpr = Math.min(window.devicePixelRatio || 1, 3);
     this.cssW = Math.round(WORLD_W * this.scale);
     this.cssH = Math.round(WORLD_H * this.scale);
+    this.canvas.style.width = `${this.cssW}px`;
+    this.canvas.style.height = `${this.cssH}px`;
+    this.canvas.width = Math.round(this.cssW * this.dpr);
+    this.canvas.height = Math.round(this.cssH * this.dpr);
+    this.ctx.imageSmoothingEnabled = false;
   }
 
   screenToWorld(clientX, clientY) {
@@ -1357,7 +1362,7 @@ export class AquariumEngine {
       if (coralImg && anemImg) {
         ctx.drawImage(coralImg, 146, SAND_Y - coralImg.height + 5);
         const anemSway = Math.round(Math.sin(t * 2.2) * 0.8);
-        ctx.drawImage(anemImg, 402 + anemSway, SAND_Y - anemImg.height + 5);
+        ctx.drawImage(anemImg, WORLD_W - 110 + anemSway, SAND_Y - anemImg.height + 5);
       } else {
         // Pink brain/branch coral left-center
         px(ctx, 166, SAND_Y - 18, 6, 18, '#e05a84');

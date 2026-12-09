@@ -25,6 +25,7 @@ import {
   drawCoffeeBar,
   drawSofa,
   drawArcade,
+  drawArcadeNeonSign,
   drawPlant,
   drawClawdLogoPlaque,
   drawClawdMatEmblem,
@@ -106,8 +107,10 @@ export class OfficeRenderer {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.offscreen = document.createElement('canvas');
-    this.offscreen.width = WORLD_W;
-    this.offscreen.height = WORLD_H;
+    // 2x crisp internal pixel buffer (1024x640) so standard 16x32 sprites stay pixel-identical
+    // while high-detail 36x64 pixel-art characters (e.g. Makise Kurisu) render at full 1:1 sharpness
+    this.offscreen.width = WORLD_W * 2;
+    this.offscreen.height = WORLD_H * 2;
     this.octx = this.offscreen.getContext('2d');
     this.octx.imageSmoothingEnabled = false;
 
@@ -196,12 +199,14 @@ export class OfficeRenderer {
       selectedId,
       hoveredId,
       fishTankHovered = false,
+      hoveredArcade = null,
       fishList = [],
       socialLinks = [],
       t,
       dt,
     } = state;
     const ctx = this.octx;
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
     // 1. Role-themed flooring per wing + central hallway
@@ -257,12 +262,17 @@ export class OfficeRenderer {
       });
     }
 
-    // Neon sign on Coding Studio glass divider (drawn just above divider)
+    // Neon signs on glass dividers (Coding Studio + Cafe Retro Game Arcade)
     for (const item of FURNITURE) {
       if (item.type === 'neon_sign') {
         drawList.push({
           sortY: (item.y + item.h) * TILE + 1,
           draw: () => drawNeonSign(ctx, item.x * TILE, item.y * TILE, t),
+        });
+      } else if (item.type === 'arcade_neon') {
+        drawList.push({
+          sortY: (item.y + item.h) * TILE + 1,
+          draw: () => drawArcadeNeonSign(ctx, item.x * TILE, item.y * TILE, t),
         });
       }
     }
@@ -292,7 +302,7 @@ export class OfficeRenderer {
             case 'bug_board':      drawBugBoard(ctx, fx, fy); break;
             case 'coffee_bar':     drawCoffeeBar(ctx, fx, fy, t); break;
             case 'sofa':           drawSofa(ctx, fx, fy); break;
-            case 'arcade':         drawArcade(ctx, fx, fy, t); break;
+            case 'arcade':         drawArcade(ctx, fx, fy, t, item.cabinetStyle, hoveredArcade?.id === item.id); break;
             case 'fish_tank':      drawFishTank(ctx, fx, fy, t, fishTankHovered, fishList); break;
             case 'plant':          drawPlant(ctx, fx, fy, t); break;
           }
@@ -316,6 +326,7 @@ export class OfficeRenderer {
     for (const ent of entities) {
       drawList.push({
         sortY: ent.y,
+        priority: ent.avatarIndex === 0 ? 1 : 0,
         draw: () => {
           const seated = ent.atDestination && !ent.walking && ent.seated;
           const isWaving = ent.status === 'permission' || (ent.waveUntil && ent.waveUntil > t);
@@ -336,7 +347,7 @@ export class OfficeRenderer {
       });
     }
 
-    drawList.sort((a, b) => a.sortY - b.sortY);
+    drawList.sort((a, b) => (a.sortY - b.sortY) || ((a.priority || 0) - (b.priority || 0)));
     for (const item of drawList) item.draw();
 
     // 3b. Floating midpoint emotes for active pair chats / reviews + flying message packets!
@@ -360,12 +371,14 @@ export class OfficeRenderer {
     this.drawRoomPlaques(this.ctx);
     if (fishTankHovered) {
       this.drawFishTankTooltip(this.ctx, fishList.length);
+    } else if (hoveredArcade) {
+      this.drawArcadeTooltip(this.ctx, hoveredArcade);
     }
     const placedBubbles = [];
-    // Draw prioritized agents (selected / hovered / actively speaking socially) last so they sit on top
+    // Draw prioritized agents (selected / hovered / actively speaking socially / Kurisu) last so they sit on top
     const orderedEntities = [...entities].sort((a, b) => {
-      const pa = (a.id === selectedId || a.id === hoveredId ? 2 : 0) + (a.socialBubble ? 1 : 0);
-      const pb = (b.id === selectedId || b.id === hoveredId ? 2 : 0) + (b.socialBubble ? 1 : 0);
+      const pa = (a.id === selectedId || a.id === hoveredId ? 4 : 0) + (a.socialBubble ? 2 : 0) + (a.avatarIndex === 0 ? 1 : 0);
+      const pb = (b.id === selectedId || b.id === hoveredId ? 4 : 0) + (b.socialBubble ? 2 : 0) + (b.avatarIndex === 0 ? 1 : 0);
       return pa - pb;
     });
     for (const ent of orderedEntities) {
@@ -494,9 +507,9 @@ export class OfficeRenderer {
 
     // 5. Coffee Lounge Cozy Woven Rug with pixel fringe (under sofa & office cat)
     const rx = 23 * TILE + 6;
-    const ry = 15 * TILE + 6;
-    const rw = 5 * TILE;
-    const rh = 3 * TILE + 4;
+    const ry = 16 * TILE + 8;
+    const rw = 5 * TILE + 2;
+    const rh = 3 * TILE + 8;
     ctx.fillStyle = '#733144';
     ctx.fillRect(rx, ry, rw, rh);
     ctx.fillStyle = '#9e475e';
@@ -510,19 +523,42 @@ export class OfficeRenderer {
       ctx.fillRect(rx + rw, fy, 2, 2);
     }
 
+    // 5b. Retro Game Arcade Neon Zone Carpet (right wing of Cafe & Arcade Lounge)
+    const ax = 28 * TILE + 12;
+    const ay = 13 * TILE + 2;
+    const aw = 6 * TILE + 2;
+    const ah = 3 * TILE + 6;
+    ctx.fillStyle = '#1f1636';
+    ctx.fillRect(ax, ay, aw, ah);
+    ctx.fillStyle = '#291c47';
+    ctx.fillRect(ax + 2, ay + 2, aw - 4, ah - 4);
+    // Subtle retro neon arcade carpet border & confetti pixel diamonds
+    ctx.fillStyle = 'rgba(255, 107, 157, 0.45)';
+    ctx.fillRect(ax + 2, ay + ah - 3, aw - 4, 1);
+    ctx.fillStyle = 'rgba(92, 225, 230, 0.35)';
+    ctx.fillRect(ax + 2, ay + 2, 1, ah - 4);
+    for (let gy = ay + 6; gy < ay + ah - 5; gy += 8) {
+      for (let gx = ax + 8; gx < ax + aw - 6; gx += 12) {
+        const alt = ((gx + gy) / 4) % 3;
+        ctx.fillStyle = alt === 0 ? 'rgba(92, 225, 230, 0.28)' : alt === 1 ? 'rgba(255, 107, 157, 0.28)' : 'rgba(255, 207, 86, 0.26)';
+        ctx.fillRect(gx, gy, 2, 2);
+      }
+    }
+
     // 6. Main Entrance Welcome Mat in Foyer with provider emblem!
+    const matY = (ROWS - 2) * TILE + 3;
     if (this.provider === 'agy') {
       ctx.fillStyle = '#18243b';
-      ctx.fillRect(20 * TILE + 1, 18 * TILE + 3, 2 * TILE - 2, 11);
+      ctx.fillRect(20 * TILE + 1, matY, 2 * TILE - 2, 11);
       ctx.fillStyle = '#25395e';
-      ctx.fillRect(20 * TILE + 3, 18 * TILE + 5, 2 * TILE - 6, 7);
-      drawAgyMatEmblem(ctx, 21 * TILE, 18 * TILE + 8);
+      ctx.fillRect(20 * TILE + 3, matY + 2, 2 * TILE - 6, 7);
+      drawAgyMatEmblem(ctx, 21 * TILE, matY + 5);
     } else {
       ctx.fillStyle = '#3b2b20';
-      ctx.fillRect(20 * TILE + 1, 18 * TILE + 3, 2 * TILE - 2, 11);
+      ctx.fillRect(20 * TILE + 1, matY, 2 * TILE - 2, 11);
       ctx.fillStyle = '#b57b4a';
-      ctx.fillRect(20 * TILE + 3, 18 * TILE + 5, 2 * TILE - 6, 7);
-      drawClawdMatEmblem(ctx, 21 * TILE, 18 * TILE + 8);
+      ctx.fillRect(20 * TILE + 3, matY + 2, 2 * TILE - 6, 7);
+      drawClawdMatEmblem(ctx, 21 * TILE, matY + 5);
     }
   }
 
@@ -533,7 +569,7 @@ export class OfficeRenderer {
     ctx.fillStyle = '#3e3d35';
     ctx.fillRect(11 * TILE, 0, 10 * TILE, 3 * TILE);
     ctx.fillStyle = '#332b36';
-    ctx.fillRect(21 * TILE, 0, 11 * TILE, 3 * TILE);
+    ctx.fillRect(21 * TILE, 0, (COLS - 21) * TILE, 3 * TILE);
 
     // Subtle warm exposed pixel brick texture patches on the studio walls
     ctx.fillStyle = 'rgba(255, 200, 150, 0.06)';
@@ -547,7 +583,7 @@ export class OfficeRenderer {
     ctx.fillStyle = '#6e452b';
     ctx.fillRect(0, 34, 21 * TILE, 14);
     ctx.fillStyle = '#52382e';
-    ctx.fillRect(21 * TILE, 34, 11 * TILE, 14);
+    ctx.fillRect(21 * TILE, 34, (COLS - 21) * TILE, 14);
     ctx.fillStyle = '#8f5d3c';
     ctx.fillRect(0, 33, WORLD_W, 2);
     for (let wx = 16; wx < WORLD_W - 16; wx += 16) {
@@ -594,6 +630,7 @@ export class OfficeRenderer {
       ctx.drawImage(hangPlant, 4 * TILE + 10, 4);
       ctx.drawImage(hangPlant, 19 * TILE + 6, 4);
       ctx.drawImage(hangPlant, 29 * TILE + 4, 4);
+      ctx.drawImage(hangPlant, 33 * TILE + 4, 4);
     }
     // Twinkling Warm String Fairy Lights draped along the top studio wall!
     this.drawFairyLights(ctx, 16, 4, WORLD_W - 32, t);
@@ -816,8 +853,10 @@ export class OfficeRenderer {
       { x: 408, y: 104, r: 52, c: `rgba(255, 168, 96, ${0.18 * warmth})` },  // Build Bench amber lamp
       { x: 92,  y: 235, r: 60, c: `rgba(255, 186, 112, ${0.19 * warmth})` }, // Indie Studio warm desk lamps
       { x: 240, y: 240, r: 46, c: `rgba(255, 175, 155, ${0.15 * warmth})` }, // Playtest Lab soft rose lamp
-      { x: 420, y: 236, r: 62, c: `rgba(255, 192, 102, ${(0.22 + Math.sin(t * 2) * 0.02) * warmth})` }, // Coffee Lounge warm pendant
-      { x: 472, y: 268, r: 34, c: `rgba(92, 225, 230, ${(0.18 + Math.sin(t * 3) * 0.03) * warmth})` }, // Cafe Lounge Fish Tank glow
+      { x: 408, y: 274, r: 62, c: `rgba(255, 192, 102, ${(0.22 + Math.sin(t * 2) * 0.02) * warmth})` }, // Coffee Lounge warm pendant
+      { x: 492, y: 234, r: 46, c: `rgba(255, 107, 157, ${(0.18 + Math.sin(t * 3.1) * 0.03) * warmth})` }, // Retro Arcade neon crimson/pink glow
+      { x: 536, y: 236, r: 44, c: `rgba(92, 225, 230, ${(0.16 + Math.cos(t * 2.8) * 0.03) * warmth})` }, // Retro Arcade neon cyan glow
+      { x: 520, y: 292, r: 36, c: `rgba(92, 225, 230, ${(0.18 + Math.sin(t * 3) * 0.03) * warmth})` }, // Cafe Lounge Fish Tank glow
     ];
 
     for (const l of roomLights) {
@@ -881,6 +920,7 @@ export class OfficeRenderer {
   }
 
   drawFishTankTooltip(ctx, fishCount) {
+    const tank = FURNITURE.find((f) => f.type === 'fish_tank') || { x: 31, y: 17, w: 3, h: 2 };
     const s = this.scale;
     const fontPx = Math.max(10, Math.round(5.4 * s));
     ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
@@ -890,9 +930,9 @@ export class OfficeRenderer {
     const iconW = Math.max(10, Math.round(fontPx * 1.0));
     const bw = Math.ceil(ctx.measureText(label).width) + padX * 2 + iconW + 5;
     const bh = fontPx + 8;
-    const cx = Math.round(29.5 * TILE * s);
+    const cx = Math.round((tank.x + tank.w / 2) * TILE * s);
     const bx = Math.max(6, Math.min(this.cssW - bw - 6, Math.round(cx - bw / 2)));
-    const by = Math.round(16 * TILE * s) - bh - 8;
+    const by = Math.round(tank.y * TILE * s) - bh - 8;
 
     ctx.fillStyle = 'rgba(8, 6, 16, 0.78)';
     ctx.fillRect(bx - 1, by + 1, bw + 4, bh + 3);
@@ -915,6 +955,45 @@ export class OfficeRenderer {
     ctx.fillRect(ix + 6 * u, iy + u, u, u);
 
     ctx.fillStyle = '#d9fbff';
+    ctx.fillText(label, ix + iconW + 4, Math.round(by + bh / 2) + 0.5);
+  }
+
+  drawArcadeTooltip(ctx, arcade) {
+    const s = this.scale;
+    const fontPx = Math.max(10, Math.round(5.4 * s));
+    ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
+    ctx.textBaseline = 'middle';
+    const label = `${arcade.label || 'RETRO ARCADE'} · PLAY`;
+    const padX = 7;
+    const iconW = Math.max(10, Math.round(fontPx * 1.0));
+    const bw = Math.ceil(ctx.measureText(label).width) + padX * 2 + iconW + 5;
+    const bh = fontPx + 8;
+    const cx = Math.round((arcade.x + arcade.w / 2) * TILE * s);
+    const bx = Math.max(6, Math.min(this.cssW - bw - 6, Math.round(cx - bw / 2)));
+    const by = Math.round(arcade.y * TILE * s) - bh - 10;
+
+    const accent = arcade.cabinetStyle === 'snake' ? '#64e38c' : '#5ce1e6';
+    const bg = arcade.cabinetStyle === 'snake' ? '#123626' : '#221542';
+
+    ctx.fillStyle = 'rgba(8, 6, 16, 0.8)';
+    ctx.fillRect(bx - 1, by + 1, bw + 4, bh + 3);
+    ctx.fillStyle = accent;
+    ctx.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+    ctx.fillStyle = bg;
+    ctx.fillRect(bx, by, bw, bh);
+
+    // Crisp mini pixel joystick icon inside tooltip
+    const u = Math.max(1, Math.round(iconW / 8));
+    const ix = bx + padX;
+    const iy = Math.round(by + (bh - 6 * u) / 2);
+    ctx.fillStyle = '#ffbe55';
+    ctx.fillRect(ix + 2 * u, iy, 3 * u, 3 * u);
+    ctx.fillStyle = '#d8d2eb';
+    ctx.fillRect(ix + 3 * u, iy + 3 * u, u, 2 * u);
+    ctx.fillStyle = accent;
+    ctx.fillRect(ix + u, iy + 5 * u, 6 * u, u);
+
+    ctx.fillStyle = '#fff5e6';
     ctx.fillText(label, ix + iconW + 4, Math.round(by + bh / 2) + 0.5);
   }
 

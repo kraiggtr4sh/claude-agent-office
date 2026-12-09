@@ -2,6 +2,9 @@
 // Assets sourced from pablodelucca/pixel-agents (MIT License)
 
 const ASSET_MANIFEST = {
+  // Makise Kurisu custom 8-frame x 3-side (256x96 @ 32x32) chibi pixel-art sheet for Lead (avatarIndex 0)
+  char_kurisu: './assets/characters/kurisu_sheet.png?v=13',
+
   // 6 Animated 128x96 character sheets (3 directions x 8 frames @ 16x32)
   char_0: './assets/characters/char_0.png',
   char_1: './assets/characters/char_1.png',

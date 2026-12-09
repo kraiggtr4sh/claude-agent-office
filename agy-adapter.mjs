@@ -71,12 +71,26 @@ export function normalizeAgyHook(payload) {
     hookEvent = 'PostToolUseFailure';
   }
 
+  let prompt;
+  if (hookEvent === 'PreInvocation') {
+    if (!p.invocationNum || Number(p.invocationNum) <= 1) {
+      hookEvent = 'UserPromptSubmit';
+      prompt = p.lastUserInput || '';
+    } else {
+      hookEvent = 'Thinking';
+    }
+  }
+
   const normalized = {
     hookEvent,
     session_id: p.conversationId || 'local-session',
     cwd: p.cwd || p.workspacePaths?.[0] || '',
     _agy: true,
   };
+
+  if (prompt !== undefined) {
+    normalized.prompt = prompt;
+  }
 
   if (p.toolCall && typeof p.toolCall === 'object') {
     const { tool, input } = mapAgyTool(p.toolCall.name, p.toolCall.args);

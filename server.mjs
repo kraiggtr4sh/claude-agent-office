@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TranscriptWatcher } from './watcher.mjs';
 import { AgyTranscriptWatcher } from './watcher-agy.mjs';
+import { UsageTracker } from './usage-tracker.mjs';
 import { isAgyPayload, normalizeAgyHook } from './agy-adapter.mjs';
 import { TerminalManager } from './terminal.mjs';
 import { CliRunner } from './cli-runner.mjs';
@@ -169,7 +170,7 @@ const TOOL_STATUS_MAP = {
 };
 
 const ROLE_NAMES = {
-  lead: ['Opus Lead', 'Claude Chief', 'Architect', 'Main Dev'],
+  lead: ['Makise Kurisu', 'Claude Chief', 'Architect', 'Main Dev'],
   explore: ['Scout', 'Explorer', 'Seeker', 'Tracker'],
   plan: ['Planner', 'Strategist', 'Blueprint'],
   reviewer: ['Reviewer', 'Auditor', 'Inspector'],
@@ -188,6 +189,37 @@ let collabSeq = 1;
 let demoRunning = false;
 let demoInterval = null;
 let demoCounter = 0;
+
+// Permanent resident Lead agent so Makise Kurisu is ALWAYS the first agent and ALWAYS visible
+const RESIDENT_KURISU_ID = 'resident-kurisu';
+function ensureResidentKurisu() {
+  if (agents.has(RESIDENT_KURISU_ID)) return agents.get(RESIDENT_KURISU_ID);
+  const now = Date.now();
+  const kurisu = {
+    id: RESIDENT_KURISU_ID,
+    sessionId: RESIDENT_KURISU_ID,
+    parentId: null,
+    name: 'Makise Kurisu',
+    role: 'lead',
+    provider: 'all',
+    project: 'agent-office',
+    model: '',
+    status: 'idle',
+    tool: '',
+    detail: 'Ready in office',
+    avatarIndex: 0,
+    deskSlot: null,
+    startedAt: 0,
+    lastActiveAt: now,
+    history: [],
+    isDemo: false,
+    isResident: true,
+    source: 'resident',
+  };
+  agents.set(RESIDENT_KURISU_ID, kurisu);
+  return kurisu;
+}
+ensureResidentKurisu();
 
 function hashStr(str) {
   let h = 0;
@@ -227,10 +259,12 @@ function inferRole(agentType, isSubagent) {
 function pickName(role, seedStr, customName, provider = 'claude') {
   if (customName) return customName.slice(0, 18);
   const leadPool = provider === 'agy'
-    ? ['Agy Lead', 'Gemini Chief', 'Gravity Lead', 'Orbit Dev']
+    ? ['Makise Kurisu', 'Agy Lead', 'Gemini Chief', 'Gravity Lead']
     : ROLE_NAMES.lead;
   const pool = role === 'lead' ? leadPool : (ROLE_NAMES[role] || ROLE_NAMES.subagent);
-  const used = new Set([...agents.values()].map((a) => a.name));
+  const used = new Set([...agents.values()].filter((a) => !a.isResident).map((a) => a.name));
+  // Always give the primary Lead agent Makise Kurisu first when available
+  if (role === 'lead' && !used.has(pool[0])) return pool[0];
   const start = hashStr(seedStr) % pool.length;
   for (let i = 0; i < pool.length; i++) {
     const candidate = pool[(start + i) % pool.length];
@@ -276,16 +310,31 @@ function pushCollab({ fromId, toId, type = 'handoff', label = 'SYNC', note = '' 
   while (recentCollabs.length > 10) recentCollabs.shift();
 }
 
+function isKurisuLead(agent) {
+  return Boolean(agent && (agent.avatarIndex === 0 || agent.role === 'lead' || agent.isResident));
+}
+
 function getSnapshot() {
+  ensureResidentKurisu();
   const now = Date.now();
-  const realCount = [...agents.values()].filter((a) => !a.isDemo).length;
+  const realCount = [...agents.values()].filter((a) => !a.isDemo && !a.isResident).length;
+  const sorted = [...agents.values()].sort((a, b) => {
+    const aLead = isKurisuLead(a) ? 0 : 1;
+    const bLead = isKurisuLead(b) ? 0 : 1;
+    if (aLead !== bLead) return aLead - bLead;
+    // Active live/demo Lead sorts ahead of idle resident fallback
+    const aRes = a.isResident ? 1 : 0;
+    const bRes = b.isResident ? 1 : 0;
+    if (aRes !== bRes) return aRes - bRes;
+    return a.startedAt - b.startedAt;
+  });
   return {
     now,
     demoRunning,
     realCount,
     connectedClients: sseClients.size,
     totalToolsExecuted,
-    agents: [...agents.values()].sort((a, b) => a.startedAt - b.startedAt),
+    agents: sorted,
     activityLog: activityLog.slice(0, 25),
     recentCollabs: recentCollabs.filter((c) => now - c.ts < 10_000),
   };
@@ -299,10 +348,10 @@ function upsertAgent(id, attrs = {}) {
     const provider = attrs.provider || (attrs.isDemo ? 'demo' : 'claude');
     let role = attrs.role || inferRole(attrs.agentType, Boolean(attrs.parentId));
     if (role === 'lead' && !attrs.isDemo) {
-      const hasLead = [...agents.values()].some((a) => !a.isDemo && a.provider === provider && a.role === 'lead');
+      const hasLead = [...agents.values()].some((a) => !a.isDemo && !a.isResident && a.provider === provider && a.role === 'lead');
       if (hasLead) {
         const wingRoles = ['coder', 'explore', 'devops', 'reviewer', 'subagent'];
-        const usedRoles = new Set([...agents.values()].filter((a) => !a.isDemo && a.provider === provider).map((a) => a.role));
+        const usedRoles = new Set([...agents.values()].filter((a) => !a.isDemo && !a.isResident && a.provider === provider).map((a) => a.role));
         role = wingRoles.find((r) => !usedRoles.has(r)) || wingRoles[agents.size % wingRoles.length];
       }
     }
@@ -318,7 +367,7 @@ function upsertAgent(id, attrs = {}) {
       status: attrs.status || 'idle',
       tool: attrs.tool || '',
       detail: attrs.detail || 'Ready in office',
-      avatarIndex: attrs.avatarIndex ?? (avatarCounter++ % 6),
+      avatarIndex: attrs.avatarIndex ?? (role === 'lead' ? 0 : (1 + (avatarCounter++ % 5))),
       deskSlot: null,
       startedAt: now,
       lastActiveAt: now,
@@ -366,6 +415,34 @@ function handleHookPayload(rawPayload) {
   if (demoRunning) {
     stopDemo(false);
   }
+
+  const recordToolUse = () => {
+    const toolName = payload.tool_name || 'Tool';
+    const mapped = TOOL_STATUS_MAP[toolName] || { status: 'coding', label: toolName };
+    const detail = summarizeToolInput(toolName, payload.tool_input);
+    totalToolsExecuted++;
+    awardAquariumCoins(5);
+    const { agent } = upsertAgent(agentKey, {
+      sessionId,
+      parentId: subagentId ? sessionId : null,
+      project,
+      status: mapped.status,
+      tool: toolName,
+      detail,
+      source: 'hook',
+      ts: now,
+      recordAction: true,
+    });
+    pushLog({ agentId: agent.id, agentName: agent.name, status: mapped.status, text: detail });
+    if (['SendMessage', 'send_message', 'Agent', 'Task', 'invoke_subagent'].includes(toolName)) {
+      const peer = [...agents.values()].find(
+        (a) => a.id !== agent.id && (a.sessionId === sessionId || a.project === project) && a.status !== 'leaving'
+      );
+      if (peer) {
+        pushCollab({ fromId: agent.id, toId: peer.id, type: 'sync', label: 'MSG', note: 'Syncing with team' });
+      }
+    }
+  };
 
   switch (eventName) {
     case 'SessionStart': {
@@ -417,35 +494,16 @@ function handleHookPayload(rawPayload) {
     }
 
     case 'PreToolUse': {
-      const toolName = payload.tool_name || 'Tool';
-      const mapped = TOOL_STATUS_MAP[toolName] || { status: 'coding', label: toolName };
-      const detail = summarizeToolInput(toolName, payload.tool_input);
-      totalToolsExecuted++;
-      awardAquariumCoins(5);
-      const { agent } = upsertAgent(agentKey, {
-        sessionId,
-        parentId: subagentId ? sessionId : null,
-        project,
-        status: mapped.status,
-        tool: toolName,
-        detail,
-        source: 'hook',
-        ts: now,
-        recordAction: true,
-      });
-      pushLog({ agentId: agent.id, agentName: agent.name, status: mapped.status, text: detail });
-      if (['SendMessage', 'send_message', 'Agent', 'Task', 'invoke_subagent'].includes(toolName)) {
-        const peer = [...agents.values()].find(
-          (a) => a.id !== agent.id && (a.sessionId === sessionId || a.project === project) && a.status !== 'leaving'
-        );
-        if (peer) {
-          pushCollab({ fromId: agent.id, toId: peer.id, type: 'sync', label: 'MSG', note: 'Syncing with team' });
-        }
-      }
+      recordToolUse();
       break;
     }
 
     case 'PostToolUse': {
+      // agy has no PreToolUse hook (it would gate tool calls), so its tool activity is recorded on PostToolUse
+      if (payload._agy) {
+        recordToolUse();
+        break;
+      }
       const existing = agents.get(agentKey);
       if (existing) {
         existing.status = 'thinking';
@@ -549,6 +607,19 @@ function handleHookPayload(rawPayload) {
       break;
     }
 
+    case 'Thinking': {
+      upsertAgent(agentKey, {
+        sessionId,
+        project,
+        provider: hookProvider,
+        status: 'thinking',
+        detail: 'Thinking...',
+        source: 'hook',
+        ts: now,
+      });
+      break;
+    }
+
     default: {
       upsertAgent(agentKey, {
         sessionId,
@@ -578,7 +649,7 @@ function handleTranscriptEvent(ev) {
   const existing = agents.get(agentKey);
 
   // If a hook updated this agent within the last 3 seconds, trust the hook as higher-precision
-  if (existing && existing.source === 'hook' && Date.now() - existing.lastActiveAt < 3000) {
+  if (existing && (existing.source === 'hook' || existing.source === 'agy-hook') && Date.now() - existing.lastActiveAt < 3000) {
     return;
   }
 
@@ -648,7 +719,7 @@ function handleTranscriptEvent(ev) {
 
 // --- Demo Mode Director (role-authentic tasks per office wing!) ---
 const DEMO_CAST = [
-  { id: 'demo-opus',  name: 'Opus Lead',  role: 'lead',     avatarIndex: 0, project: 'agent-office' },
+  { id: 'demo-opus',  name: 'Makise Kurisu', role: 'lead',     avatarIndex: 0, project: 'agent-office' },
   { id: 'demo-neon',  name: 'Neon Coder', role: 'coder',    avatarIndex: 1, project: 'agent-office' },
   { id: 'demo-scout', name: 'Scout',      role: 'explore',  avatarIndex: 2, project: 'agent-office' },
   { id: 'demo-ops',   name: 'Bash Ops',   role: 'devops',   avatarIndex: 3, project: 'agent-office' },
@@ -818,7 +889,7 @@ setInterval(() => {
   const now = Date.now();
   let changed = false;
   for (const [id, agent] of agents.entries()) {
-    if (agent.isDemo) continue;
+    if (agent.isDemo || agent.isResident) continue;
     const idleFor = now - agent.lastActiveAt;
 
     if (agent.status === 'done' && idleFor > 6000) {
@@ -875,6 +946,12 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && url.pathname === '/api/usage') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+    res.end(JSON.stringify(usageTracker.getSnapshot()));
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/api/events') {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -884,6 +961,7 @@ const server = http.createServer(async (req, res) => {
     sseClients.add(res);
     res.write(`event: state\ndata: ${JSON.stringify(getSnapshot())}\n\n`);
     res.write(`event: aquarium\ndata: ${JSON.stringify(aquariumState)}\n\n`);
+    res.write(`event: usage\ndata: ${JSON.stringify(usageTracker.getSnapshot())}\n\n`);
     req.on('close', () => sseClients.delete(res));
     return;
   }
@@ -1100,10 +1178,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
+    const isEmbeddedGame = url.pathname.startsWith('/games/');
     const headers = {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': 'no-cache',
       ...SECURITY_HEADERS,
+      ...(isEmbeddedGame ? { 'X-Frame-Options': 'SAMEORIGIN' } : {}),
     };
     if (url.pathname === '/' || url.pathname === '/index.html') {
       headers['Set-Cookie'] = `${TERM_COOKIE_NAME}=${TERM_TOKEN}; HttpOnly; SameSite=Strict; Path=/`;
@@ -1121,6 +1201,10 @@ const watcher = new TranscriptWatcher(handleTranscriptEvent);
 watcher.start();
 const agyWatcher = new AgyTranscriptWatcher(handleTranscriptEvent);
 agyWatcher.start();
+const usageTracker = new UsageTracker((usageSnapshot) => {
+  broadcast('usage', usageSnapshot);
+});
+usageTracker.start();
 
 server.listen(PORT, HOST, () => {
   console.log(`\n  [Agent Virtual Office] running at http://${HOST}:${PORT}`);

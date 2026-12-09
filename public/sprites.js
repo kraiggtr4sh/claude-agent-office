@@ -6,12 +6,12 @@ import { getAsset, getTintedAsset } from './asset-loader.js';
 
 export const CHARACTER_STYLES = [
   {
-    name: 'Opus',
-    skin: '#f6c8a4', skinShade: '#d99e77',
-    hair: '#2c1e2e', hairHi: '#4f3852',
-    shirt: '#d96b43', shirtShade: '#a64829',
-    pants: '#2c3652',
-    accessory: 'glasses', accColor: '#ffdf80',
+    name: 'Makise Kurisu',
+    skin: '#fff6c4', skinShade: '#ffc8a4',
+    hair: '#a81020', hairHi: '#e01c30',
+    shirt: '#d8a460', shirtShade: '#986828',
+    pants: '#1c1a24',
+    accessory: 'none', accColor: '#a81020',
   },
   {
     name: 'Neon',
@@ -81,7 +81,68 @@ export function drawCharacter(ctx, cx, footY, opts) {
     t = 0,
   } = opts;
 
-  const sheet = getAsset(`char_${Math.abs(styleIndex) % 6}`);
+  const idx = Math.abs(styleIndex) % 6;
+  const kurisuSheet = idx === 0 ? getAsset('char_kurisu') : null;
+  if (kurisuSheet) {
+    // 256x96 sheet: 3 rows (0=front/down, 1=back/up, 2=side/right; flipped for left) x 8 cols (32x32 each)
+    // Drawn at 29x29 logical world units (1:1 square pixels) -> ~15x27 visible body, matching char_0..5 (14x28)!
+    const drawSize = 29;
+    const sxBase = Math.round(cx - drawSize / 2);
+    if (selected || hovered) {
+      const boxBase = Math.round(cx - 8);
+      ctx.fillStyle = selected ? 'rgba(255, 190, 85, 0.35)' : 'rgba(92, 225, 230, 0.25)';
+      ctx.fillRect(boxBase - 1, Math.round(footY - 3), 18, 5);
+      ctx.fillStyle = selected ? '#ffbe55' : '#5ce1e6';
+      ctx.fillRect(boxBase, Math.round(footY - 4), 16, 1);
+      ctx.fillRect(boxBase, Math.round(footY + 2), 16, 1);
+      ctx.fillRect(boxBase - 1, Math.round(footY - 3), 1, 5);
+      ctx.fillRect(boxBase + 16, Math.round(footY - 3), 1, 5);
+    }
+
+    // Soft pixel ground shadow (same 12x3 footprint as existing characters)
+    px(ctx, cx - 6, footY - 2, 12, 3, 'rgba(10, 8, 18, 0.42)');
+
+    // cols: 0-2 walk (0=walk_l, 1=idle, 2=walk_r), 3-4 type, 5-6 read, 7 seated idle
+    const row = facing === 'up' ? 1 : (facing === 'right' || facing === 'left') ? 2 : 0;
+    const flipX = facing === 'left';
+
+    let col = 1; // standing idle
+    if (walking) {
+      const cycle = [0, 1, 2, 1];
+      col = cycle[Math.floor(t * 9) % 4];
+    } else if (reading) {
+      col = 5 + (Math.floor(t * 2.4) % 2);
+    } else if (typing) {
+      col = 3 + (Math.floor(t * 7.5) % 2);
+    } else if (seated) {
+      col = 7;
+    }
+
+    const waveHop = waving ? (Math.floor(t * 7) % 2 === 0 ? -2 : 0) : 0;
+    const drawY = Math.round(footY - 28 + (seated ? 2 : 0) + waveHop);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    if (flipX) {
+      ctx.translate(Math.round(cx), 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(kurisuSheet, col * 32, row * 32, 32, 32, -Math.round(drawSize / 2), drawY, drawSize, drawSize);
+    } else {
+      ctx.drawImage(kurisuSheet, col * 32, row * 32, 32, 32, sxBase, drawY, drawSize, drawSize);
+    }
+    ctx.restore();
+
+    if (coffee && !walking) {
+      const mx = Math.round(cx + 5);
+      const my = drawY + 18;
+      px(ctx, mx, my, 3, 3, '#f7f3eb');
+      px(ctx, mx + 1, my, 1, 1, '#5c3824');
+      if (Math.floor(t * 4) % 2 === 0) px(ctx, mx + 1, my - 2, 1, 1, 'rgba(255,255,255,0.65)');
+    }
+    return;
+  }
+
+  const sheet = getAsset(`char_${idx}`);
   if (sheet) {
     const sxBase = Math.round(cx - 8);
     if (selected || hovered) {
@@ -928,21 +989,137 @@ export function drawSofa(ctx, x, y) {
   px(ctx, x + 36, y + 12, 5, 5, '#ff6b9d');
 }
 
-export function drawArcade(ctx, x, y, t) {
-  px(ctx, x + 4, y + 28, 24, 4, 'rgba(8,6,16,0.45)');
-  px(ctx, x + 5, y + 0, 22, 29, OUT);
-  px(ctx, x + 6, y + 1, 20, 27, '#4c2b73');
-  px(ctx, x + 7, y + 2, 18, 4, '#ffbe55');
-  px(ctx, x + 9, y + 3, 14, 2, '#e04868');
-  px(ctx, x + 8, y + 7, 16, 11, '#12101c');
-  const pxX = 9 + Math.floor((Math.sin(t * 3) + 1) * 6);
-  px(ctx, x + pxX, y + 15, 3, 2, '#64e38c');
-  px(ctx, x + 11, y + 9 + (Math.floor(t * 2) % 2), 2, 2, '#ff6b9d');
-  px(ctx, x + 17, y + 9 + (Math.floor(t * 2 + 1) % 2), 2, 2, '#5ce1e6');
-  px(ctx, x + 7, y + 19, 18, 3, '#2b243b');
-  px(ctx, x + 10, y + 19, 2, 2, '#ff595e');
-  px(ctx, x + 18, y + 20, 2, 1, '#5ce1e6');
-  px(ctx, x + 21, y + 20, 2, 1, '#ffbe55');
+export function drawArcade(ctx, x, y, t, style = 'blaster', hovered = false) {
+  const themes = {
+    blaster: {
+      hover: '#5ce1e6',
+      body: '#3e2466',
+      side: '#291647',
+      trim: '#5ce1e6',
+      marqueeBg: '#ff6b9d',
+      marqueeAccent: '#5ce1e6',
+      joy: '#ff595e',
+      btn1: '#5ce1e6',
+      btn2: '#ffbe55',
+    },
+    snake: {
+      hover: '#64e38c',
+      body: '#1f4f46',
+      side: '#13332d',
+      trim: '#64e38c',
+      marqueeBg: '#64e38c',
+      marqueeAccent: '#ffbe55',
+      joy: '#ffbe55',
+      btn1: '#64e38c',
+      btn2: '#ff6b9d',
+    },
+  };
+  const th = themes[style] || themes.blaster;
+
+  // Drop shadow on arcade carpet
+  px(ctx, x + 3, y + 28, 26, 4, 'rgba(8,6,16,0.48)');
+
+  // Interactive hover outline glow
+  if (hovered) {
+    px(ctx, x + 3, y - 2, 26, 32, th.hover);
+  }
+
+  // Cabinet outer shell & side molding
+  px(ctx, x + 4, y - 1, 24, 30, OUT);
+  px(ctx, x + 5, y, 22, 28, th.body);
+  px(ctx, x + 5, y, 2, 28, th.side);
+  px(ctx, x + 25, y, 2, 28, th.side);
+  // T-molding neon edge stripe
+  px(ctx, x + 6, y + 1, 1, 26, th.trim);
+  px(ctx, x + 25, y + 1, 1, 26, th.trim);
+
+  // Lit overhead marquee header
+  px(ctx, x + 7, y + 1, 18, 5, th.marqueeBg);
+  px(ctx, x + 8, y + 2, 16, 3, th.marqueeAccent);
+  const pulse = Math.sin(t * 4 + x) > 0;
+  px(ctx, x + 9, y + 3, 14, 1, pulse ? '#fff7d6' : th.marqueeBg);
+
+  // Recessed CRT screen bezel + animated attract-mode screen
+  px(ctx, x + 7, y + 7, 18, 12, '#0b0a14');
+  px(ctx, x + 8, y + 8, 16, 10, '#131124');
+
+  if (style === 'snake') {
+    // Glowing green grid snake chasing blinking ruby apple
+    const step = Math.floor(t * 4) % 8;
+    const sx = x + 9 + (step % 6);
+    px(ctx, sx, y + 12, 5, 2, '#64e38c');
+    px(ctx, sx + 4, y + 12, 2, 2, '#b8ffcf');
+    px(ctx, x + 19, y + 10 + (step % 2), 2, 2, Math.floor(t * 6) % 2 ? '#ff595e' : '#ff99a8');
+    px(ctx, x + 9, y + 9, 4, 1, '#31574c');
+  } else {
+    // Space shooter: alien invaders + player ship + laser shot
+    const shipX = x + 9 + Math.floor((Math.sin(t * 3.2) + 1) * 6);
+    px(ctx, shipX, y + 15, 3, 2, '#5ce1e6');
+    const laserY = y + 14 - (Math.floor(t * 14) % 6);
+    px(ctx, shipX + 1, laserY, 1, 2, '#ffdf5e');
+    const alienOff = Math.floor(t * 2) % 2;
+    px(ctx, x + 10 + alienOff, y + 9, 2, 2, '#ff6b9d');
+    px(ctx, x + 15 + alienOff, y + 9, 2, 2, '#b388ff');
+    px(ctx, x + 20 - alienOff, y + 10, 2, 2, '#ffbe55');
+  }
+
+  // CRT glass shine pixel
+  px(ctx, x + 9, y + 9, 1, 3, 'rgba(255,255,255,0.22)');
+
+  // Angled control deck + joystick + buttons
+  px(ctx, x + 6, y + 19, 20, 4, '#241d33');
+  px(ctx, x + 6, y + 19, 20, 1, '#3c3154');
+  px(ctx, x + 9, y + 18, 2, 2, th.joy);
+  px(ctx, x + 10, y + 20, 1, 2, '#9c92b8');
+  px(ctx, x + 16, y + 20, 2, 2, th.btn1);
+  px(ctx, x + 19, y + 20, 2, 2, th.btn2);
+  px(ctx, x + 22, y + 20, 2, 1, '#ffbe55');
+
+  // Lower coin door with glowing red 25c insert slot
+  px(ctx, x + 10, y + 24, 12, 4, '#181424');
+  px(ctx, x + 12, y + 25, 3, 2, pulse ? '#ff6b6b' : '#b8323c');
+  px(ctx, x + 17, y + 25, 3, 2, '#3a3352');
+}
+
+export function drawArcadeNeonSign(ctx, x, y, t) {
+  // Glowing 64x14 retro "ARCADE" neon marquee above the Cafe Lounge arcade bank
+  const glow = Math.sin(t * 3.6) > -0.65;
+  const cMain = glow ? '#ff6b9d' : '#a83e64';
+  const cAlt = glow ? '#5ce1e6' : '#317b80';
+  const cGold = glow ? '#ffcf56' : '#9c782c';
+
+  px(ctx, x + 2, y + 1, 60, 12, OUT);
+  px(ctx, x + 3, y + 2, 58, 10, '#161126');
+  px(ctx, x + 3, y + 2, 58, 1, cAlt);
+  px(ctx, x + 3, y + 11, 58, 1, cMain);
+
+  // Tiny 4x6 pixel glyphs for "A R C A D E"
+  const letters = {
+    A: ['0110', '1001', '1111', '1001', '1001'],
+    R: ['1110', '1001', '1110', '1010', '1001'],
+    C: ['0111', '1000', '1000', '1000', '0111'],
+    D: ['1110', '1001', '1001', '1001', '1110'],
+    E: ['1111', '1000', '1110', '1000', '1111'],
+  };
+  const word = 'ARCADE';
+  const colors = [cGold, cMain, cAlt, cGold, cMain, cAlt];
+  const startX = x + 13;
+  const startY = y + 4;
+  for (let i = 0; i < word.length; i++) {
+    const glyph = letters[word[i]];
+    const col = colors[i];
+    const lx = startX + i * 6;
+    for (let gy = 0; gy < glyph.length; gy++) {
+      for (let gx = 0; gx < glyph[gy].length; gx++) {
+        if (glyph[gy][gx] === '1') {
+          px(ctx, lx + gx, startY + gy, 1, 1, col);
+        }
+      }
+    }
+  }
+  // Flanking pixel stars
+  px(ctx, x + 7, y + 6, 2, 2, cGold);
+  px(ctx, x + 55, y + 6, 2, 2, cGold);
 }
 
 export function drawPlant(ctx, x, y, t) {

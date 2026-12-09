@@ -22,6 +22,8 @@
           <span class="mode-badge" id="mode-badge">LIVE</span>
         </div>
 
+        <span class="hud-sep" aria-hidden="true"></span>
+
         <!-- Provider Mode Switcher: CLAUDE CODE CLI | AGY CLI -->
         <div class="provider-switch" role="group" aria-label="CLI Provider Mode">
           <button class="prov-btn active" id="prov-claude" data-provider="claude" title="Claude Code CLI Mode">
@@ -31,6 +33,8 @@
             <img src="/favicon-agy.svg" alt="" class="prov-icon" />AGY
           </button>
         </div>
+
+        <span class="hud-sep" aria-hidden="true"></span>
 
         <div class="stat-chips" id="office-stats">
           <div class="chip" title="Agents currently in office">
@@ -44,6 +48,10 @@
           <div class="chip" title="Total tool actions observed (+5 coins each)">
             <span class="chip-label">TOOLS</span>
             <span class="chip-val accent-amber" id="stat-tools">0</span>
+          </div>
+          <div class="chip" id="chip-tokens" title="24h realtime model token usage">
+            <span class="chip-label">TOKENS</span>
+            <span class="chip-val accent-cyan" id="stat-tokens">0</span>
           </div>
         </div>
       </div>
@@ -79,6 +87,9 @@
         <button class="px-btn" id="btn-collect-coins" hidden title="Collect all floating Shell Coins & Pearls">
           COLLECT
         </button>
+        <button class="px-btn btn-arcade" id="btn-arcade-reset" hidden title="Restart current arcade cartridge">
+          RESET CART
+        </button>
         <button class="px-btn" id="btn-terminal" title="Toggle Built-in Studio Terminal (Ctrl+`)">
           <img src="/assets/icons/terminal.svg" alt="" class="px-icon" />TERM
         </button>
@@ -93,6 +104,29 @@
       <div class="stage-col">
         <section class="stage-wrap" id="stage-wrap">
           <canvas id="office-canvas"></canvas>
+
+          <!-- Interactive Retro Game Arcade CRT Cabinet Stage -->
+          <div class="arcade-stage" id="arcade-stage" hidden>
+            <div class="arcade-cabinet">
+              <div class="arcade-marquee">
+                <div class="arcade-marquee-left">
+                  <span class="arcade-led"></span>
+                  <span class="arcade-title" id="arcade-marquee-title">STAR BLASTER 1984</span>
+                </div>
+                <span class="arcade-badge" id="arcade-marquee-badge">8-BIT SHOOTER</span>
+              </div>
+              <div class="arcade-screen-bezel">
+                <div class="arcade-screen" id="arcade-screen">
+                  <canvas id="arcade-canvas"></canvas>
+                  <div class="arcade-scanlines" id="arcade-scanlines"></div>
+                </div>
+              </div>
+              <div class="arcade-deck">
+                <span class="arcade-deck-label">CAFE LOUNGE · RETRO ARCADE</span>
+                <span class="arcade-deck-coin">1P · FREE PLAY</span>
+              </div>
+            </div>
+          </div>
 
           <!-- Empty-state hint when no CLI session is active yet (Office view only) -->
           <div class="empty-banner" id="empty-banner" hidden>
@@ -117,6 +151,11 @@
             <span><img src="/assets/icons/heart.svg" alt="" class="px-icon" />Click fish to pet/rename</span>
             <span id="aqua-legend-cli"><img src="/assets/icons/coin.svg" alt="" class="px-icon" />Claude CLI tools earn +5 coins</span>
             <span><img src="/assets/icons/esc.svg" alt="" class="px-icon" />Esc to exit tank</span>
+          </div>
+          <div class="zone-legend" id="arcade-legend" hidden>
+            <span><i class="dot dot-code"></i>WASD / Arrows Move</span>
+            <span><i class="dot dot-perm"></i>Space / Z = Fire / Start</span>
+            <span><img src="/assets/icons/esc.svg" alt="" class="px-icon" />Esc or OFFICE to exit</span>
           </div>
         </section>
 
@@ -170,6 +209,20 @@
               <span class="panel-count" id="roster-count">0</span>
             </div>
             <div class="roster-list" id="roster-list"></div>
+          </div>
+
+          <div class="panel-section usage-section" id="usage-section">
+            <div class="panel-header">
+              <span>MODEL USAGE</span>
+              <button type="button" class="usage-scope-btn" id="btn-usage-scope" title="Toggle All Models vs Active Provider">ALL 24H</button>
+            </div>
+            <div class="usage-summary" id="usage-summary">
+              <div class="usage-sum-item"><span class="usage-sum-lbl">TOT</span><span class="usage-sum-val" id="usage-tot">0</span></div>
+              <div class="usage-sum-item"><span class="usage-sum-lbl">OUT</span><span class="usage-sum-val accent-amber" id="usage-out">0</span></div>
+              <div class="usage-sum-item"><span class="usage-sum-lbl">CACHE</span><span class="usage-sum-val accent-green" id="usage-cache">0%</span></div>
+              <div class="usage-sum-item"><span class="usage-sum-lbl">RATE</span><span class="usage-sum-val accent-cyan" id="usage-rate">0/m</span></div>
+            </div>
+            <div class="usage-list" id="usage-list"></div>
           </div>
 
           <div class="panel-section feed-section">
@@ -280,6 +333,41 @@
               <input type="text" id="adopt-name-input" class="px-input" maxlength="18" placeholder="Optional fish name..." />
             </div>
             <div class="shop-list" id="fish-shop"></div>
+          </div>
+        </div>
+
+        <!-- RETRO ARCADE SIDEBAR CONTENT -->
+        <div class="sidebar-group" id="arcade-sidebar" hidden>
+          <div class="panel-section">
+            <div class="panel-header">
+              <span>ARCADE CABINETS</span>
+              <span class="panel-hint">2 GAMES</span>
+            </div>
+            <div class="arcade-game-list" id="arcade-game-list"></div>
+          </div>
+
+          <div class="panel-section">
+            <div class="panel-header">
+              <span>CABINET OPTIONS</span>
+              <span class="panel-hint">CRT</span>
+            </div>
+            <div class="arcade-opts">
+              <div class="decor-grid">
+                <button type="button" class="mini-toggle on" id="btn-arcade-scanlines">CRT Scanlines</button>
+                <button type="button" class="mini-toggle on" id="btn-arcade-sound">Game Audio</button>
+                <button type="button" class="mini-toggle" id="btn-arcade-reset-side">Reset Game</button>
+                <button type="button" class="mini-toggle" id="btn-arcade-focus">Focus Screen</button>
+              </div>
+              <div class="aqua-tip">High scores save automatically in your browser.</div>
+            </div>
+          </div>
+
+          <div class="panel-section arcade-controls-section">
+            <div class="panel-header">
+              <span>CONTROLS</span>
+              <span class="panel-hint" id="arcade-ctrl-game">STAR BLASTER</span>
+            </div>
+            <div class="arcade-controls-list" id="arcade-controls-list"></div>
           </div>
         </div>
       </aside>

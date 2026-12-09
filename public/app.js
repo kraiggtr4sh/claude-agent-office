@@ -1,6 +1,7 @@
 import { TILE, ZONES, FURNITURE, findPath } from './office-map.js';
 import { OfficeRenderer } from './renderer.js';
 import { AquariumEngine, FISH_SPECIES, getGrowthStage, getDisplayFishName } from './aquarium.js';
+import { RetroArcade, ARCADE_GAMES } from './arcade.js';
 import { InteractionDirector } from './interactions.js';
 import { StudioGroupChat } from './group-chat.js';
 import { sfx } from './sound.js';
@@ -25,15 +26,42 @@ const modeBadge = document.getElementById('mode-badge');
 const statAgents = document.getElementById('stat-agents');
 const statBusy = document.getElementById('stat-busy');
 const statTools = document.getElementById('stat-tools');
+const statTokens = document.getElementById('stat-tokens');
+const chipTokens = document.getElementById('chip-tokens');
 const officeStats = document.getElementById('office-stats');
 const emptyBanner = document.getElementById('empty-banner');
 const officeLegend = document.getElementById('office-legend');
 const aquariumLegend = document.getElementById('aquarium-legend');
+const arcadeLegend = document.getElementById('arcade-legend');
 const sidePanel = document.getElementById('side-panel');
+
+// Model Usage sidebar elements
+const btnUsageScope = document.getElementById('btn-usage-scope');
+const usageTotEl = document.getElementById('usage-tot');
+const usageOutEl = document.getElementById('usage-out');
+const usageCacheEl = document.getElementById('usage-cache');
+const usageRateEl = document.getElementById('usage-rate');
+const usageListEl = document.getElementById('usage-list');
 
 // Sidebar containers
 const officeSidebar = document.getElementById('office-sidebar');
 const aquariumSidebar = document.getElementById('aquarium-sidebar');
+const arcadeSidebar = document.getElementById('arcade-sidebar');
+
+// Arcade stage & sidebar elements
+const arcadeStageEl = document.getElementById('arcade-stage');
+const arcadeCanvasEl = document.getElementById('arcade-canvas');
+const arcadeMarqueeTitleEl = document.getElementById('arcade-marquee-title');
+const arcadeMarqueeBadgeEl = document.getElementById('arcade-marquee-badge');
+const arcadeScanlinesEl = document.getElementById('arcade-scanlines');
+const arcadeGameListEl = document.getElementById('arcade-game-list');
+const arcadeControlsListEl = document.getElementById('arcade-controls-list');
+const arcadeCtrlGameEl = document.getElementById('arcade-ctrl-game');
+const btnArcadeReset = document.getElementById('btn-arcade-reset');
+const btnArcadeResetSide = document.getElementById('btn-arcade-reset-side');
+const btnArcadeScanlines = document.getElementById('btn-arcade-scanlines');
+const btnArcadeSound = document.getElementById('btn-arcade-sound');
+const btnArcadeFocus = document.getElementById('btn-arcade-focus');
 
 // Office sidebar elements
 const rosterList = document.getElementById('roster-list');
@@ -74,7 +102,7 @@ const btnPanel = document.getElementById('btn-panel');
 const btnCloseInspector = document.getElementById('btn-close-inspector');
 const btnCloseFishInspector = document.getElementById('btn-close-fish-inspector');
 
-let activeTab = 'office'; // 'office' | 'aquarium'
+let activeTab = 'office'; // 'office' | 'aquarium' | 'arcade'
 let activeProvider = 'agy'; // 'claude' | 'agy'
 let studioTerminal = null;
 try {
@@ -111,6 +139,21 @@ const aquarium = new AquariumEngine(canvas, (data) => {
   updateAquariumUI(data);
 });
 
+const arcade = new RetroArcade({
+  stageEl: arcadeStageEl,
+  canvasEl: arcadeCanvasEl,
+  marqueeTitleEl: arcadeMarqueeTitleEl,
+  marqueeBadgeEl: arcadeMarqueeBadgeEl,
+  scanlinesEl: arcadeScanlinesEl,
+  onStateChange: (snap) => updateArcadeUI(snap),
+  onRequestExit: () => switchTab('office'),
+  onRewardCoins: (amount) => {
+    aquarium.data.coins = Math.min(99999, (aquarium.data.coins || 0) + amount);
+    aquarium.scheduleSave();
+    updateAquariumUI(aquarium.data);
+  },
+});
+
 // Load saved aquarium state immediately (localStorage first for instant paint, then server authoritative)
 try {
   const cached = localStorage.getItem('claude_aquarium_v1');
@@ -126,11 +169,151 @@ const entities = new Map();
 const deskAssignments = new Map();
 let latestRawSnapshot = { agents: [], activityLog: [], demoRunning: false, totalToolsExecuted: 0 };
 let latestSnapshot = { agents: [], activityLog: [], demoRunning: false, totalToolsExecuted: 0 };
+let latestUsage = { updatedAt: 0, windowHours: 24, models: [], totals: { all: {}, claude: {}, agy: {} } };
+let usageScope = 'all'; // 'all' | 'provider'
 let selectedId = null;
 let hoveredId = null;
 let fishTankHovered = false;
+let hoveredArcade = null;
 
-const FISH_TANK_ITEM = FURNITURE.find((f) => f.type === 'fish_tank') || { x: 28, y: 16, w: 3, h: 2 };
+function formatCompactTokens(n) {
+  const num = Number(n) || 0;
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1)}B`;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(num >= 10_000_000 ? 1 : 2)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(num >= 100_000 ? 0 : 1)}k`;
+  return String(Math.round(num));
+}
+
+function getModelFamilyClass(modelName, provider) {
+  const lower = String(modelName || '').toLowerCase();
+  if (lower.includes('flash') || lower.includes('haiku')) return 'fam-flash';
+  if (lower.includes('claude') || provider === 'claude') return 'fam-claude';
+  return 'fam-gemini';
+}
+
+function renderModelUsage() {
+  if (!usageListEl) return;
+  const allModels = Array.isArray(latestUsage?.models) ? latestUsage.models : [];
+  const scopedModels = usageScope === 'all'
+    ? allModels
+    : allModels.filter((m) => m.provider === activeProvider);
+
+  const totals = usageScope === 'all'
+    ? (latestUsage?.totals?.all || {})
+    : (latestUsage?.totals?.[activeProvider] || {});
+
+  if (btnUsageScope) {
+    btnUsageScope.textContent = usageScope === 'all'
+      ? 'ALL 24H'
+      : `${activeProvider.toUpperCase()} 24H`;
+  }
+
+  const totTok = totals.totalTokens || 0;
+  const outTok = totals.outputTokens || 0;
+  const cachePct = totals.cacheHitRate || 0;
+  const rateTok = totals.tokensPerMin || 0;
+
+  if (usageTotEl) usageTotEl.textContent = formatCompactTokens(totTok);
+  if (usageOutEl) usageOutEl.textContent = formatCompactTokens(outTok);
+  if (usageCacheEl) usageCacheEl.textContent = `${cachePct}%`;
+  if (usageRateEl) usageRateEl.textContent = `${formatCompactTokens(rateTok)}/m`;
+
+  if (statTokens) statTokens.textContent = formatCompactTokens(totTok);
+  if (chipTokens) {
+    chipTokens.title = `24h Model Usage (${usageScope === 'all' ? 'All' : activeProvider.toUpperCase()}) · Total ${formatCompactTokens(totTok)} · Out ${formatCompactTokens(outTok)} · Cache ${cachePct}% · ${formatCompactTokens(rateTok)} tok/min`;
+  }
+
+  usageListEl.replaceChildren();
+  if (scopedModels.length === 0) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'padding:6px 4px;color:#8e86ad;font-size:15px;';
+    empty.textContent = usageScope === 'all'
+      ? 'No model token usage recorded in last 24h.'
+      : `No ${activeProvider.toUpperCase()} model usage in last 24h.`;
+    usageListEl.appendChild(empty);
+    return;
+  }
+
+  const maxTok = Math.max(1, ...scopedModels.map((m) => m.totalTokens || 0));
+  for (const m of scopedModels.slice(0, 8)) {
+    const card = document.createElement('div');
+    const fam = getModelFamilyClass(m.model, m.provider);
+    card.className = `usage-card ${fam}${m.active ? ' active' : ''}`;
+    card.title = `${m.label} (${m.model})\nRequests: ${m.requests}\nInput: ${formatCompactTokens(m.inputTokens)} · Cache Read: ${formatCompactTokens(m.cacheReadTokens)} · Output: ${formatCompactTokens(m.outputTokens)}\nLatest Context: ${formatCompactTokens(m.lastContextTokens)} · Cache Hit: ${m.cacheHitRate}%`;
+
+    const top = document.createElement('div');
+    top.className = 'usage-top';
+
+    const nameWrap = document.createElement('div');
+    nameWrap.className = 'usage-name-wrap';
+    if (m.active) {
+      const dot = document.createElement('span');
+      dot.className = 'usage-live-dot';
+      dot.title = 'Active now';
+      nameWrap.appendChild(dot);
+    }
+    const nameEl = document.createElement('span');
+    nameEl.className = 'usage-name';
+    nameEl.textContent = m.label || m.model;
+    nameWrap.appendChild(nameEl);
+
+    const reqs = document.createElement('span');
+    reqs.className = 'usage-reqs';
+    reqs.textContent = `${m.requests}r`;
+
+    top.append(nameWrap, reqs);
+
+    const track = document.createElement('div');
+    track.className = 'usage-bar-track';
+    const fill = document.createElement('div');
+    fill.className = 'usage-bar-fill';
+    const pct = Math.max(4, Math.round(((m.totalTokens || 0) / maxTok) * 100));
+    fill.style.width = `${pct}%`;
+    track.appendChild(fill);
+
+    const meta = document.createElement('div');
+    meta.className = 'usage-meta';
+
+    const statsSpan = document.createElement('span');
+    statsSpan.textContent = `${formatCompactTokens(m.totalTokens)} · OUT ${formatCompactTokens(m.outputTokens)} · CTX ${formatCompactTokens(m.lastContextTokens)}`;
+    meta.appendChild(statsSpan);
+
+    if (m.tokensPerMin > 0) {
+      const ratePill = document.createElement('span');
+      ratePill.className = 'usage-rate-pill';
+      ratePill.textContent = `${formatCompactTokens(m.tokensPerMin)}/m`;
+      meta.appendChild(ratePill);
+    } else {
+      const cacheSpan = document.createElement('span');
+      cacheSpan.textContent = `${m.cacheHitRate}%C`;
+      meta.appendChild(cacheSpan);
+    }
+
+    card.append(top, track, meta);
+    usageListEl.appendChild(card);
+  }
+}
+
+if (btnUsageScope) {
+  btnUsageScope.addEventListener('click', () => {
+    usageScope = usageScope === 'all' ? 'provider' : 'all';
+    renderModelUsage();
+  });
+}
+
+fetch('/api/usage')
+  .then((r) => (r.ok ? r.json() : null))
+  .then((data) => {
+    if (data && Array.isArray(data.models)) {
+      latestUsage = data;
+      renderModelUsage();
+    }
+  })
+  .catch(() => {});
+
+const FISH_TANK_ITEM = FURNITURE.find((f) => f.type === 'fish_tank') || { x: 31, y: 17, w: 3, h: 2 };
+const ARCADE_ITEMS = FURNITURE.filter((f) => f.type === 'arcade');
+
 function isInsideFishTank(wx, wy) {
   const x0 = FISH_TANK_ITEM.x * TILE;
   const y0 = FISH_TANK_ITEM.y * TILE - 2;
@@ -139,19 +322,84 @@ function isInsideFishTank(wx, wy) {
   return wx >= x0 && wx <= x1 && wy >= y0 && wy <= y1;
 }
 
+function findArcadeAt(wx, wy) {
+  for (const cab of ARCADE_ITEMS) {
+    const x0 = cab.x * TILE + 2;
+    const y0 = cab.y * TILE - 2;
+    const x1 = (cab.x + cab.w) * TILE - 2;
+    const y1 = (cab.y + cab.h) * TILE + 2;
+    if (wx >= x0 && wx <= x1 && wy >= y0 && wy <= y1) return cab;
+  }
+  return null;
+}
+
+const LEGACY_LEAD_NAMES = new Set([
+  'Opus Lead', 'Main Dev', 'Claude Chief', 'Architect',
+  'Agy Lead', 'Gemini Chief', 'Gravity Lead', 'Orbit Dev',
+]);
+
 function filterSnapshotForProvider(raw) {
   const allAgents = raw?.agents || [];
-  const filteredAgents = allAgents
-    .filter((a) => a.isDemo || (a.provider || 'claude') === activeProvider)
-    .map((a) => (a.isDemo && a.id === 'demo-opus' && activeProvider === 'agy'
-      ? { ...a, name: 'Agy Lead' }
-      : a));
+  const matching = allAgents
+    .filter((a) => a.isDemo || a.isResident || (a.provider || 'claude') === activeProvider);
+
+  // Pick a single active non-resident Lead if one exists for this view
+  const activeLead = matching.find((a) => !a.isResident && (a.avatarIndex === 0 || a.role === 'lead'));
+
+  let filteredAgents = matching
+    .filter((a) => !a.isResident || !activeLead)
+    .map((a) => {
+      if (activeLead && a.id === activeLead.id) {
+        // Ensure the primary Lead always renders as Makise Kurisu (even before a server restart)
+        const name = LEGACY_LEAD_NAMES.has(a.name) ? 'Makise Kurisu' : (a.name || 'Makise Kurisu');
+        return { ...a, name, avatarIndex: 0 };
+      }
+      // Keep non-primary agents on distinct non-Kurisu sprites (1..5) so Makise Kurisu stays unique
+      if (!a.isResident && a.avatarIndex === 0) {
+        return { ...a, avatarIndex: 1 + (hashId(a.id) % 5) };
+      }
+      return a;
+    });
+
+  // Always guarantee Makise Kurisu is present even if the server hasn't restarted yet or no CLI session is active
+  const hasKurisu = filteredAgents.some((a) => a.avatarIndex === 0 || a.isResident);
+  if (!hasKurisu) {
+    filteredAgents.unshift({
+      id: 'resident-kurisu',
+      sessionId: 'resident-kurisu',
+      parentId: null,
+      name: 'Makise Kurisu',
+      role: 'lead',
+      provider: 'all',
+      project: 'agent-office',
+      model: '',
+      status: 'idle',
+      tool: '',
+      detail: 'Ready in office',
+      avatarIndex: 0,
+      deskSlot: null,
+      startedAt: 0,
+      lastActiveAt: raw?.now || Date.now(),
+      history: [],
+      isDemo: false,
+      isResident: true,
+      source: 'resident',
+    });
+  }
+
+  // Always sort Makise Kurisu strictly FIRST (#1 in roster and agent list)
+  filteredAgents.sort((a, b) => {
+    const aKurisu = (a.avatarIndex === 0 || a.isResident) ? 0 : 1;
+    const bKurisu = (b.avatarIndex === 0 || b.isResident) ? 0 : 1;
+    if (aKurisu !== bKurisu) return aKurisu - bKurisu;
+    return (a.startedAt || 0) - (b.startedAt || 0);
+  });
 
   const visibleIds = new Set(filteredAgents.map((a) => a.id));
   const filteredLogs = (raw?.activityLog || [])
     .filter((l) => visibleIds.has(l.agentId) || l.provider === 'demo' || (l.provider || 'claude') === activeProvider)
-    .map((l) => (l.agentId === 'demo-opus' && activeProvider === 'agy'
-      ? { ...l, agentName: 'Agy Lead' }
+    .map((l) => (activeLead && l.agentId === activeLead.id && LEGACY_LEAD_NAMES.has(l.agentName)
+      ? { ...l, agentName: 'Makise Kurisu' }
       : l));
 
   return {
@@ -192,16 +440,17 @@ function setProvider(mode, playSfx = true) {
   if (groupChat) groupChat.setProvider(activeProvider);
 
   syncSnapshot(latestRawSnapshot);
+  renderModelUsage();
   updateAquariumUI(aquarium.data);
   if (playSfx) sfx.softClick();
 }
 
-// Office Cat hangs out on the Cafe Lounge woven rug
+// Office Cat hangs out on the expanded Cafe Lounge woven rug
 const cat = {
-  x: 26 * TILE,
-  y: 17.5 * TILE,
-  tx: 26 * TILE,
-  ty: 17.5 * TILE,
+  x: 25.5 * TILE,
+  y: 18.8 * TILE,
+  tx: 25.5 * TILE,
+  ty: 18.8 * TILE,
   state: 'sleep',
   timer: 6,
 };
@@ -779,30 +1028,112 @@ function renderFishInspector() {
   fishInspectorBody.appendChild(breedRow);
 }
 
-function switchTab(tab) {
+function updateArcadeUI(snap) {
+  if (!arcadeGameListEl) return;
+
+  if (btnArcadeScanlines) btnArcadeScanlines.classList.toggle('on', Boolean(snap.scanlines));
+  if (btnArcadeSound) {
+    btnArcadeSound.classList.toggle('on', !snap.muted);
+    btnArcadeSound.textContent = snap.muted ? 'Audio Muted' : 'Game Audio';
+  }
+
+  arcadeGameListEl.replaceChildren();
+  for (const g of ARCADE_GAMES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `arcade-card${g.id === snap.currentGameId ? ' active' : ''}`;
+    btn.style.borderLeftColor = g.accent;
+
+    const top = document.createElement('div');
+    top.className = 'arcade-card-top';
+
+    const title = document.createElement('span');
+    title.className = 'arcade-card-title';
+    title.textContent = g.shortTitle;
+
+    const tag = document.createElement('span');
+    tag.className = 'arcade-card-tag';
+    if (g.id === snap.currentGameId) {
+      tag.textContent = 'PLAYING';
+      tag.style.color = '#64e38c';
+    } else {
+      tag.textContent = `HI ${snap.scores[g.id] || 0}`;
+    }
+
+    top.append(title, tag);
+
+    const desc = document.createElement('div');
+    desc.className = 'arcade-card-desc';
+    desc.textContent = g.desc;
+
+    btn.append(top, desc);
+    btn.addEventListener('click', () => {
+      arcade.selectGame(g.id);
+    });
+    arcadeGameListEl.appendChild(btn);
+  }
+
+  const cur = snap.currentGame || ARCADE_GAMES[0];
+  if (arcadeCtrlGameEl) arcadeCtrlGameEl.textContent = cur.shortTitle;
+  if (arcadeControlsListEl) {
+    arcadeControlsListEl.replaceChildren();
+    for (const c of cur.controls || []) {
+      const row = document.createElement('div');
+      row.className = 'arcade-ctrl-row';
+      const k = document.createElement('span');
+      k.className = 'arcade-ctrl-key';
+      k.textContent = c.key;
+      const a = document.createElement('span');
+      a.className = 'arcade-ctrl-act';
+      a.textContent = c.action;
+      row.append(k, a);
+      arcadeControlsListEl.appendChild(row);
+    }
+  }
+}
+
+function switchTab(tab, opts = {}) {
+  const prevTab = activeTab;
   activeTab = tab;
   const isOffice = tab === 'office';
-  if (!isOffice) fishTankHovered = false;
+  const isAquarium = tab === 'aquarium';
+  const isArcade = tab === 'arcade';
 
+  if (!isOffice) {
+    fishTankHovered = false;
+    hoveredArcade = null;
+  }
+
+  canvas.hidden = isArcade;
   officeSidebar.hidden = !isOffice;
-  aquariumSidebar.hidden = isOffice;
+  aquariumSidebar.hidden = !isAquarium;
+  if (arcadeSidebar) arcadeSidebar.hidden = !isArcade;
   officeStats.hidden = !isOffice;
   officeLegend.hidden = !isOffice;
-  aquariumLegend.hidden = isOffice;
+  aquariumLegend.hidden = !isAquarium;
+  if (arcadeLegend) arcadeLegend.hidden = !isArcade;
   btnDemo.hidden = !isOffice;
   btnSpawn.hidden = !isOffice;
   if (btnHuddle) btnHuddle.hidden = !isOffice;
   if (btnBackOffice) btnBackOffice.hidden = isOffice;
-  btnFeed.hidden = isOffice;
-  if (btnGoldenTreat) btnGoldenTreat.hidden = isOffice;
-  if (btnCleanTank) btnCleanTank.hidden = isOffice;
-  if (btnCollectCoins) btnCollectCoins.hidden = isOffice;
+  btnFeed.hidden = !isAquarium;
+  if (btnGoldenTreat) btnGoldenTreat.hidden = !isAquarium;
+  if (btnCleanTank) btnCleanTank.hidden = !isAquarium;
+  if (btnCollectCoins) btnCollectCoins.hidden = !isAquarium;
+  if (btnArcadeReset) btnArcadeReset.hidden = !isArcade;
   emptyBanner.hidden = !isOffice || (latestSnapshot.agents || []).length > 0;
 
-  if (!isOffice) {
+  if (prevTab === 'arcade' && !isArcade) {
+    arcade.close();
+  }
+
+  if (isAquarium) {
     aquarium.resize();
     updateAquariumUI(aquarium.data);
     sfx.bloop();
+  } else if (isArcade) {
+    arcade.open(opts.gameId || null);
+    sfx.chimeJoin();
   } else {
     renderer.resize();
     sfx.softClick();
@@ -810,6 +1141,15 @@ function switchTab(tab) {
 }
 
 if (btnBackOffice) btnBackOffice.addEventListener('click', () => switchTab('office'));
+if (btnArcadeReset) btnArcadeReset.addEventListener('click', () => arcade.resetCurrentGame());
+if (btnArcadeResetSide) btnArcadeResetSide.addEventListener('click', () => arcade.resetCurrentGame());
+if (btnArcadeScanlines) btnArcadeScanlines.addEventListener('click', () => arcade.toggleScanlines());
+if (btnArcadeSound) btnArcadeSound.addEventListener('click', () => arcade.toggleMute());
+if (btnArcadeFocus) {
+  btnArcadeFocus.addEventListener('click', () => {
+    arcadeCanvasEl?.focus();
+  });
+}
 if (btnHuddle) {
   btnHuddle.addEventListener('click', () => {
     const ok = interactions.triggerTeamHuddle(entities, performance.now() / 1000, activeTab === 'office');
@@ -820,6 +1160,8 @@ if (btnHuddle) {
 }
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && activeTab === 'aquarium') {
+    switchTab('office');
+  } else if (e.key === 'Escape' && e.shiftKey && activeTab === 'arcade') {
     switchTab('office');
   }
 });
@@ -907,12 +1249,12 @@ function tick(now) {
   interactions.update(entities, cat, dt, t, activeTab === 'office');
   if (groupChat) groupChat.tick(t);
 
-  // Office Cat AI
+  // Office Cat AI (wanders on expanded Cafe Lounge woven rug)
   cat.timer -= dt;
   if (cat.state === 'sleep' && cat.timer <= 0) {
     cat.state = 'walk';
     cat.tx = (24 + Math.random() * 4) * TILE;
-    cat.ty = (16.5 + Math.random() * 1.8) * TILE;
+    cat.ty = (17.5 + Math.random() * 2.1) * TILE;
     cat.timer = 6;
   } else if (cat.state === 'walk') {
     const dx = cat.tx - cat.x;
@@ -936,13 +1278,17 @@ function tick(now) {
       selectedId,
       hoveredId,
       fishTankHovered,
+      hoveredArcade,
       fishList: aquarium.data.fish || [],
       socialLinks: interactions.getActiveLinks(entities),
       t,
       dt,
     });
-  } else {
+  } else if (activeTab === 'aquarium') {
     aquarium.render(t, dt);
+  } else if (activeTab === 'arcade') {
+    aquarium.update(dt, t);
+    arcade.tick(t, dt);
   }
 
   requestAnimationFrame(tick);
@@ -968,8 +1314,9 @@ canvas.addEventListener('mousemove', (e) => {
     const hit = findAgentAt(x, y);
     hoveredId = hit ? hit.id : null;
     fishTankHovered = !hit && isInsideFishTank(x, y);
-    canvas.style.cursor = (hit || fishTankHovered) ? 'pointer' : 'default';
-  } else {
+    hoveredArcade = (!hit && !fishTankHovered) ? findArcadeAt(x, y) : null;
+    canvas.style.cursor = (hit || fishTankHovered || hoveredArcade) ? 'pointer' : 'default';
+  } else if (activeTab === 'aquarium') {
     const { x, y } = aquarium.screenToWorld(e.clientX, e.clientY);
     const hit = aquarium.handleHover(x, y);
     canvas.style.cursor = hit
@@ -1004,11 +1351,16 @@ canvas.addEventListener('click', (e) => {
     } else if (isInsideFishTank(x, y)) {
       switchTab('aquarium');
     } else {
-      selectedId = null;
-      inspector.hidden = true;
-      updateOfficeUI();
+      const cab = findArcadeAt(x, y);
+      if (cab) {
+        switchTab('arcade', { gameId: cab.gameId });
+      } else {
+        selectedId = null;
+        inspector.hidden = true;
+        updateOfficeUI();
+      }
     }
-  } else {
+  } else if (activeTab === 'aquarium') {
     const { x, y } = aquarium.screenToWorld(e.clientX, e.clientY);
     aquarium.handleClick(x, y);
   }
@@ -1050,8 +1402,12 @@ btnPanel.addEventListener('click', () => {
   sidePanel.classList.toggle('collapsed');
   btnPanel.classList.toggle('active', !sidePanel.classList.contains('collapsed'));
   setTimeout(() => {
-    renderer.resize();
-    aquarium.resize();
+    if (activeTab === 'office') renderer.resize();
+    else if (activeTab === 'aquarium') aquarium.resize();
+    else if (activeTab === 'arcade') {
+      arcade.resize();
+      arcade.postToIframe({ type: 'arcade:focus' });
+    }
   }, 40);
 });
 
@@ -1062,8 +1418,9 @@ btnCloseInspector.addEventListener('click', () => {
 });
 
 window.addEventListener('resize', () => {
-  renderer.resize();
-  aquarium.resize();
+  if (activeTab === 'office') renderer.resize();
+  else if (activeTab === 'aquarium') aquarium.resize();
+  else if (activeTab === 'arcade') arcade.resize();
 });
 
 // --- Real-Time SSE ---
@@ -1087,6 +1444,15 @@ function connectSSE() {
       }
     } catch {}
   });
+  es.addEventListener('usage', (ev) => {
+    try {
+      const incoming = JSON.parse(ev.data);
+      if (incoming && Array.isArray(incoming.models)) {
+        latestUsage = incoming;
+        renderModelUsage();
+      }
+    } catch {}
+  });
   es.addEventListener('error', () => connDot.classList.add('offline'));
 }
 
@@ -1094,8 +1460,10 @@ connectSSE();
 studioTerminal = initStudioTerminal({
   initialProvider: activeProvider,
   onLayoutChange: () => {
-    renderer.resize();
-    aquarium.resize();
+    if (activeTab === 'office') renderer.resize();
+    else if (activeTab === 'aquarium') aquarium.resize();
+    else if (activeTab === 'arcade') arcade.resize();
   },
 });
+updateArcadeUI(arcade.getSnapshot());
 requestAnimationFrame(tick);

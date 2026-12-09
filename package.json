@@ -1,9 +1,11 @@
 {
   "name": "claude-agent-office",
   "version": "1.0.0",
-  "description": "Indie 2D Pixel Art Virtual Office for Claude Code Multi-Agents",
+  "description": "Indie 2D Pixel Art Virtual Office for Claude Code & Antigravity (agy) Multi-Agents",
   "type": "module",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "setup": "node setup.mjs",
+    "uninstall-hooks": "node setup.mjs --uninstall"
   }
 }

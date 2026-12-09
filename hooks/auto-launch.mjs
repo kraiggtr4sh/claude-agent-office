@@ -110,28 +110,60 @@ function startServerDetached() {
 }
 
 function openOfficeWindow() {
+  const platform = process.platform;
+  const appArgs = [`--app=${BASE_URL}`, '--window-size=1180,760'];
+
+  if (platform === 'win32') {
+    const candidates = [
+      'C:/Program Files/Google/Chrome/Application/chrome.exe',
+      'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+      'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+      'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    ];
+    const browser = candidates.find((p) => fs.existsSync(p));
+    if (browser) {
+      const win = spawn(browser, appArgs, { detached: true, stdio: 'ignore' });
+      win.unref();
+    } else {
+      const fallback = spawn('cmd.exe', ['/c', 'start', '', BASE_URL], {
+        detached: true,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      fallback.unref();
+    }
+    return;
+  }
+
+  if (platform === 'darwin') {
+    const candidates = [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    ];
+    const browser = candidates.find((p) => fs.existsSync(p));
+    const child = browser
+      ? spawn(browser, appArgs, { detached: true, stdio: 'ignore' })
+      : spawn('open', [BASE_URL], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return;
+  }
+
+  // Linux / POSIX
   const candidates = [
-    'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/microsoft-edge',
+    '/usr/bin/brave-browser',
   ];
   const browser = candidates.find((p) => fs.existsSync(p));
-
-  if (browser) {
-    const win = spawn(browser, [`--app=${BASE_URL}`, '--window-size=1180,760'], {
-      detached: true,
-      stdio: 'ignore',
-    });
-    win.unref();
-  } else {
-    const fallback = spawn('cmd.exe', ['/c', 'start', '', BASE_URL], {
-      detached: true,
-      windowsHide: true,
-      stdio: 'ignore',
-    });
-    fallback.unref();
-  }
+  const child = browser
+    ? spawn(browser, appArgs, { detached: true, stdio: 'ignore' })
+    : spawn('xdg-open', [BASE_URL], { detached: true, stdio: 'ignore' });
+  child.unref();
 }
 
 async function waitForServer(maxAttempts = 18, intervalMs = 150) {
@@ -143,8 +175,10 @@ async function waitForServer(maxAttempts = 18, intervalMs = 150) {
   return null;
 }
 
+const agyMode = process.argv.includes('--agy');
+
 try {
-  const raw = await readStdin(250);
+  const raw = await readStdin(agyMode ? 1500 : 250);
   let payload = {};
   if (raw && raw.trim()) {
     try { payload = JSON.parse(raw); } catch {}
@@ -181,4 +215,10 @@ try {
   }
 } catch {
   // Stay completely silent so Claude CLI startup is never interrupted
+} finally {
+  if (agyMode) {
+    process.stdout.write('{}', () => {
+      process.exit(0);
+    });
+  }
 }

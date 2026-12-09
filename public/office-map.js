@@ -1,21 +1,21 @@
 // 6-Wing Role-Based Indie Pixel Office Map & A* Pathfinding
-// Logical grid: 32 x 20 tiles @ 16px = 512 x 320 pixel world
+// Logical grid: 36 x 22 tiles @ 16px = 576 x 352 pixel world (expanded Cafe & Retro Arcade Lounge!)
 
 export const TILE = 16;
-export const COLS = 32;
-export const ROWS = 20;
-export const WORLD_W = COLS * TILE; // 512
-export const WORLD_H = ROWS * TILE; // 320
+export const COLS = 36;
+export const ROWS = 22;
+export const WORLD_W = COLS * TILE; // 576
+export const WORLD_H = ROWS * TILE; // 352
 
 // Room bounds (used by renderer for distinct floors, room lighting & wall plaques)
 export const ROOMS = [
-  { id: 'architect', label: 'DESIGN LOFT',   accent: '#ffbd59', x: 1, y: 3, w: 10, h: 7, floor: 'walnut' },
-  { id: 'research',  label: 'LIBRARY NOOK',  accent: '#7bd389', x: 12, y: 3, w: 9, h: 7, floor: 'sage' },
-  { id: 'devops',    label: 'BUILD BENCH',   accent: '#ff9b5e', x: 22, y: 3, w: 9, h: 7, floor: 'slate' },
-  { id: 'coding',    label: 'INDIE STUDIO',  accent: '#8ee6a8', x: 1, y: 12, w: 10, h: 7, floor: 'cyber' },
-  { id: 'qa',        label: 'PLAYTEST LAB',  accent: '#f28599', x: 12, y: 12, w: 7, h: 7, floor: 'lab' },
-  { id: 'foyer',     label: 'ENTRANCE',      accent: '#cbb5a3', x: 20, y: 12, w: 2, h: 7, floor: 'corridor' },
-  { id: 'lounge',    label: 'COFFEE LOUNGE', accent: '#e8b074', x: 23, y: 12, w: 8, h: 7, floor: 'lounge' },
+  { id: 'architect', label: 'DESIGN LOFT',   accent: '#ffbd59', x: 1,  y: 3,  w: 10, h: 7, floor: 'walnut' },
+  { id: 'research',  label: 'LIBRARY NOOK',  accent: '#7bd389', x: 12, y: 3,  w: 9,  h: 7, floor: 'sage' },
+  { id: 'devops',    label: 'BUILD BENCH',   accent: '#ff9b5e', x: 22, y: 3,  w: 13, h: 7, floor: 'slate' },
+  { id: 'coding',    label: 'INDIE STUDIO',  accent: '#8ee6a8', x: 1,  y: 12, w: 10, h: 9, floor: 'cyber' },
+  { id: 'qa',        label: 'PLAYTEST LAB',  accent: '#f28599', x: 12, y: 12, w: 7,  h: 9, floor: 'lab' },
+  { id: 'foyer',     label: 'ENTRANCE',      accent: '#cbb5a3', x: 20, y: 12, w: 2,  h: 9, floor: 'corridor' },
+  { id: 'lounge',    label: 'CAFE & ARCADE', accent: '#e8b074', x: 23, y: 12, w: 12, h: 9, floor: 'lounge' },
 ];
 
 // Interior partition wall segments (tile rectangles, solid for collision)
@@ -25,37 +25,37 @@ export const PARTITION_WALLS = [
   { x: 21, y: 3, w: 1, h: 7, orient: 'v' },
 
   // Horizontal north corridor wall (y = 10) with 3-tile doorways into each top wing
-  { x: 1, y: 10, w: 4, h: 1, orient: 'h' },   // Architect south-left (doorway: 5..7)
-  { x: 8, y: 10, w: 6, h: 1, orient: 'h' },   // Architect south-right + Research south-left (doorway: 14..16)
+  { x: 1,  y: 10, w: 4, h: 1, orient: 'h' },  // Architect south-left (doorway: 5..7)
+  { x: 8,  y: 10, w: 6, h: 1, orient: 'h' },  // Architect south-right + Research south-left (doorway: 14..16)
   { x: 17, y: 10, w: 7, h: 1, orient: 'h' },  // Research south-right + DevOps south-left (doorway: 24..26)
-  { x: 27, y: 10, w: 4, h: 1, orient: 'h' },  // DevOps south-right
+  { x: 27, y: 10, w: 8, h: 1, orient: 'h' },  // DevOps south-right (to x=34)
 
-  // Bottom-row vertical walls separating Coding | QA | Foyer | Lounge
-  { x: 11, y: 12, w: 1, h: 7, orient: 'v' },
-  { x: 19, y: 12, w: 1, h: 7, orient: 'v' },
-  { x: 22, y: 12, w: 1, h: 3, orient: 'v' },  // Foyer/Lounge upper wall (open doorway y=15..16)
-  { x: 22, y: 17, w: 1, h: 2, orient: 'v' },  // Foyer/Lounge lower wall
+  // Bottom-row vertical walls separating Coding | QA | Foyer | Cafe & Arcade Lounge
+  { x: 11, y: 12, w: 1, h: 9, orient: 'v' },
+  { x: 19, y: 12, w: 1, h: 9, orient: 'v' },
+  { x: 22, y: 12, w: 1, h: 3, orient: 'v' },  // Foyer/Lounge upper wall (wide open doorway y=15..17)
+  { x: 22, y: 18, w: 1, h: 3, orient: 'v' },  // Foyer/Lounge lower wall
 
   // Horizontal south corridor glass dividers (y = 12) with wide doorways
-  { x: 1, y: 12, w: 3, h: 1, orient: 'h' },   // Coding north-left (doorway: 4..6)
-  { x: 7, y: 12, w: 4, h: 1, orient: 'h' },   // Coding north-right
+  { x: 1,  y: 12, w: 3, h: 1, orient: 'h' },  // Coding north-left (doorway: 4..6)
+  { x: 7,  y: 12, w: 4, h: 1, orient: 'h' },  // Coding north-right
   { x: 12, y: 12, w: 2, h: 1, orient: 'h' },  // QA north-left (doorway: 14..16)
   { x: 17, y: 12, w: 2, h: 1, orient: 'h' },  // QA north-right
   { x: 23, y: 12, w: 4, h: 1, orient: 'h' },  // Lounge north-left behind coffee bar (doorway: 27..28)
-  { x: 29, y: 12, w: 2, h: 1, orient: 'h' },  // Lounge north-right above arcade
+  { x: 29, y: 12, w: 6, h: 1, orient: 'h' },  // Lounge north-right behind Retro Game Arcade bank
 ];
 
 export const ZONES = {
-  door: { x: 20, y: 18 },
+  door: { x: 20, y: 20 },
 
   // Role-specific workstations (every desk belongs to a wing & role)
   desks: [
-    { id: 'lead-0',   role: 'lead',     room: 'architect', x: 2,  y: 6,  chair: { x: 3,  y: 8  }, facing: 'up', deskType: 'exec_desk' },
-    { id: 'explore-0',role: 'explore',  room: 'research',  x: 14, y: 6,  chair: { x: 15, y: 8  }, facing: 'up', deskType: 'research_desk' },
-    { id: 'devops-0', role: 'devops',   room: 'devops',    x: 23, y: 6,  chair: { x: 24, y: 8  }, facing: 'up', deskType: 'ops_console' },
-    { id: 'coder-0',  role: 'coder',    room: 'coding',    x: 2,  y: 14, chair: { x: 3,  y: 16 }, facing: 'up', deskType: 'coding_desk' },
-    { id: 'coder-1',  role: 'coder',    room: 'coding',    x: 7,  y: 14, chair: { x: 8,  y: 16 }, facing: 'up', deskType: 'coding_desk' },
-    { id: 'qa-0',     role: 'reviewer', room: 'qa',        x: 13, y: 14, chair: { x: 14, y: 16 }, facing: 'up', deskType: 'qa_bench' },
+    { id: 'lead-0',    role: 'lead',     room: 'architect', x: 2,  y: 6,  chair: { x: 3,  y: 8  }, facing: 'up', deskType: 'exec_desk' },
+    { id: 'explore-0', role: 'explore',  room: 'research',  x: 14, y: 6,  chair: { x: 15, y: 8  }, facing: 'up', deskType: 'research_desk' },
+    { id: 'devops-0',  role: 'devops',   room: 'devops',    x: 24, y: 6,  chair: { x: 25, y: 8  }, facing: 'up', deskType: 'ops_console' },
+    { id: 'coder-0',   role: 'coder',    room: 'coding',    x: 2,  y: 14, chair: { x: 3,  y: 16 }, facing: 'up', deskType: 'coding_desk' },
+    { id: 'coder-1',   role: 'coder',    room: 'coding',    x: 7,  y: 14, chair: { x: 8,  y: 16 }, facing: 'up', deskType: 'coding_desk' },
+    { id: 'qa-0',      role: 'reviewer', room: 'qa',        x: 13, y: 14, chair: { x: 14, y: 16 }, facing: 'up', deskType: 'qa_bench' },
   ],
 
   // Role-specific interactive activity spots inside each wing
@@ -76,25 +76,29 @@ export const ZONES = {
   devopsSpots: [
     { x: 23, y: 5, facing: 'up' },    // Server rack 1
     { x: 26, y: 5, facing: 'up' },    // Server rack 2
-    { x: 28, y: 5, facing: 'right' }, // Right server rack
-    { x: 28, y: 8, facing: 'right' }, // Patch / UPS rack
+    { x: 29, y: 5, facing: 'up' },    // Server rack 3
+    { x: 32, y: 5, facing: 'right' }, // Right server rack
+    { x: 32, y: 8, facing: 'right' }, // Patch / UPS rack
   ],
 
   qaSpots: [
     { x: 16, y: 16, facing: 'right' }, // Multi-device testing rack
     { x: 17, y: 17, facing: 'up' },    // Device rack inspection
-    { x: 13, y: 17, facing: 'up' },
+    { x: 13, y: 18, facing: 'up' },
   ],
 
+  // Expanded Cafe & Retro Game Arcade Lounge spots!
   loungeSpots: [
     { x: 24, y: 15, facing: 'up',    activity: 'coffee' },
     { x: 26, y: 15, facing: 'up',    activity: 'coffee' },
-    { x: 24, y: 17, facing: 'down',  activity: 'sofa' },
-    { x: 26, y: 17, facing: 'down',  activity: 'sofa' },
-    { x: 28, y: 14, facing: 'right', activity: 'arcade' },
-    { x: 29, y: 18, facing: 'up',    activity: 'aquarium' },
-    { x: 27, y: 18, facing: 'left',  activity: 'chat' },
-    { x: 23, y: 15, facing: 'right', activity: 'chat' },
+    { x: 24, y: 18, facing: 'down',  activity: 'sofa' },
+    { x: 26, y: 18, facing: 'down',  activity: 'sofa' },
+    { x: 31, y: 15, facing: 'up',    activity: 'arcade' },   // Playing Star Blaster!
+    { x: 33, y: 15, facing: 'up',    activity: 'arcade' },   // Playing Neon Snake!
+    { x: 32, y: 19, facing: 'up',    activity: 'aquarium' }, // Watching Fish Tank
+    { x: 30, y: 18, facing: 'right', activity: 'aquarium' },
+    { x: 28, y: 18, facing: 'left',  activity: 'chat' },
+    { x: 23, y: 16, facing: 'right', activity: 'chat' },
   ],
 };
 
@@ -112,27 +116,32 @@ export const FURNITURE = [
   { type: 'bookshelf',       x: 19, y: 3, w: 2, h: 2, solid: true },
   { type: 'filing_cabinet',  x: 19, y: 7, w: 2, h: 2, solid: true },
 
-  // === WING 3: DEVOPS / SERVER BUNKER (x=22..30, y=3..9) ===
-  { type: 'telemetry_wall',  x: 23, y: 1, w: 5, h: 2, solid: false, wallMounted: true },
+  // === WING 3: DEVOPS / SERVER BUNKER (x=22..34, y=3..9) ===
+  { type: 'telemetry_wall',  x: 25, y: 1, w: 5, h: 2, solid: false, wallMounted: true },
   { type: 'server_rack',     x: 22, y: 3, w: 2, h: 2, solid: true },
   { type: 'server_rack',     x: 25, y: 3, w: 2, h: 2, solid: true },
-  { type: 'server_rack',     x: 29, y: 4, w: 2, h: 2, solid: true },
-  { type: 'ups_rack',        x: 29, y: 7, w: 2, h: 2, solid: true },
+  { type: 'server_rack',     x: 28, y: 3, w: 2, h: 2, solid: true },
+  { type: 'server_rack',     x: 33, y: 4, w: 2, h: 2, solid: true },
+  { type: 'ups_rack',        x: 33, y: 7, w: 2, h: 2, solid: true },
 
-  // === WING 4: CODING STUDIO (x=1..10, y=12..18) ===
+  // === WING 4: CODING STUDIO (x=1..10, y=12..20) ===
   { type: 'mini_fridge',     x: 1,  y: 13, w: 1, h: 2, solid: true },
   { type: 'neon_sign',       x: 5,  y: 12, w: 2, h: 1, solid: false, wallMounted: true },
-  { type: 'plant',           x: 10, y: 17, w: 1, h: 2, solid: true },
+  { type: 'plant',           x: 10, y: 19, w: 1, h: 2, solid: true },
 
-  // === WING 5: QA & REVIEW LAB (x=12..18, y=12..18) ===
+  // === WING 5: QA & REVIEW LAB (x=12..18, y=12..20) ===
   { type: 'device_rack',     x: 17, y: 14, w: 2, h: 2, solid: true },
-  { type: 'bug_board',       x: 12, y: 17, w: 1, h: 2, solid: true },
+  { type: 'bug_board',       x: 12, y: 19, w: 1, h: 2, solid: true },
 
-  // === WING 6: CAFE & COZY LOUNGE (x=23..30, y=12..18) ===
+  // === WING 6: EXPANDED CAFE & RETRO GAME ARCADE LOUNGE (x=23..34, y=12..20) ===
+  { type: 'arcade_neon',     x: 30, y: 12, w: 4, h: 1, solid: false, wallMounted: true },
   { type: 'coffee_bar',      x: 23, y: 13, w: 4, h: 2, solid: true },
-  { type: 'sofa',            x: 24, y: 16, w: 3, h: 2, solid: false },
-  { type: 'arcade',          x: 29, y: 13, w: 2, h: 2, solid: true },
-  { type: 'fish_tank',       x: 28, y: 16, w: 3, h: 2, solid: true, interactive: true },
+  { type: 'arcade',          id: 'arcade-blaster', gameId: 'blaster', label: 'STAR BLASTER', x: 31, y: 13, w: 2, h: 2, solid: true, interactive: true, cabinetStyle: 'blaster' },
+  { type: 'arcade',          id: 'arcade-snake',   gameId: 'snake',   label: 'NEON SNAKE',   x: 33, y: 13, w: 2, h: 2, solid: true, interactive: true, cabinetStyle: 'snake' },
+  { type: 'sofa',            x: 24, y: 17, w: 3, h: 2, solid: false },
+  { type: 'fish_tank',       x: 31, y: 17, w: 3, h: 2, solid: true, interactive: true },
+  { type: 'plant',           x: 23, y: 19, w: 1, h: 2, solid: true },
+  { type: 'plant',           x: 34, y: 19, w: 1, h: 2, solid: true },
 
   // === ROLE WORKSTATION DESKS (3x2 tiles each) ===
   ...ZONES.desks.map((d) => ({
@@ -149,7 +158,7 @@ export const FURNITURE = [
 export function createCollisionGrid() {
   const grid = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
 
-  // Perimeter walls: top rows 0..2, bottom row 19 (except foyer door 20..21), left 0, right 31
+  // Perimeter walls: top rows 0..2, bottom row ROWS-1 (except foyer door 20..21), left 0, right COLS-1
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
       if (y < 3 || y === ROWS - 1 || x === 0 || x === COLS - 1) {
