@@ -1,33 +1,42 @@
-# Agent Virtual Office
+# Agent Office
 
-An indie 2D pixel-art virtual office that visualizes your **Claude Code CLI** and **Antigravity (`agy` CLI, Antigravity App & IDE)** sessions and multi-agent subagents working in real time while you vibe code.
+A 2D pixel-art virtual office that visualizes your **Claude Code CLI**, **Antigravity (`agy` CLI, App & IDE)**, and **OpenCode** sessions and multi-agent subagents working in real time while you vibe code.
 
-Powered by a **native Rust backend** (`tokio` + `axum`, single compiled executable with millisecond hook startup) and an HTML5 Canvas pixel-art frontend with crisp integer-grid pixel typography (`Press Start 2P` + `VT323`).
+Powered by a **native Rust backend** (`tokio` + `axum`, single compiled executable with millisecond hook startup) and an HTML5 Canvas pixel-art frontend with crisp integer-grid pixel typography (`Press Start 2P` + `VT323`), animated doors, per-room camera zoom, and live toggleable room plugins.
 
-![Agent Virtual Office — Night Lo-Fi Mode](docs/screenshots/office-night.png)
+![Agent Office — Full 7-Wing Night Lo-Fi Mode](docs/screenshots/office-night.png)
 
 ## Screenshots
 
-| AGY CLI Mode · Sunset Huddle | Interactive Pixel Aquarium |
+| Per-Room Zoom · Future Gadget Lab | Per-Room Zoom · Femme Soule's Bar |
 | :---: | :---: |
-| ![AGY Mode Sunset Huddle](docs/screenshots/office-agy-sunset.png) | ![Interactive Pixel Aquarium](docs/screenshots/aquarium.png) |
+| ![Future Gadget Lab Zoom](docs/screenshots/office-zoom-lab.png) | ![Femme Soule's Bar Zoom](docs/screenshots/office-zoom-bar.png) |
 
-| Cafe Lounge · Retro Game Arcade (*Pokémon Claude Red*) |
-| :---: |
-| ![Retro Game Arcade — Pokémon Claude Red](docs/screenshots/retro-arcade.png) |
+| Normal Office Mode · AGY Sunset & Group Chat | Interactive Pixel Aquarium |
+| :---: | :---: |
+| ![Normal Office AGY Sunset](docs/screenshots/office-agy-sunset.png) | ![Interactive Pixel Aquarium](docs/screenshots/aquarium.png) |
 
 ## Features
 
 - **Native Rust Server & Instant Hooks (`agent-office`)**: Single compiled binary handles HTTP/SSE serving, transcript watching, 24h model token tracking, Studio Console streaming, hook emission (`emit` / `agy-emit`), and detached auto-launch with zero Node runtime overhead.
-- **Dual Provider Support (`CLAUDE` & `AGY` Switcher)**: Switch seamlessly between **Claude Code CLI** and **Antigravity (`agy` CLI / Antigravity 2.0 App / IDE)** modes from the top pixel HUD. Watches `~/.claude/projects`, `~/.gemini/antigravity-cli/brain`, `~/.gemini/antigravity/brain`, and `~/.gemini/antigravity-ide/brain`.
-- **1-Click Setup & Zero-Flash Auto-Launch**: One command (or double-click `setup.bat` on Windows) configures hooks safely for Claude Code and/or Antigravity, starts `agent-office serve` detached in the background, and opens a single frameless Chrome/Edge/Chromium app window — avoiding duplicate windows when one is already connected. On Windows, `agent-office-app.exe` uses the GUI subsystem for zero console-window flash.
-- **6 Role-Themed Pixel Office Wings**:
-  - **Design Loft** (Lead / Architect), **Library Nook** (Scout / Research), **Build Bench** (Ops / DevOps), **Indie Studio** (Coders), **Playtest Lab** (QA / Reviewer), and **Coffee Lounge** (espresso bar, sofa, retro arcade, strolling/napping office cat, and aquarium).
-  - **A\* Pathfinding & Social Interactions**: Agents walk in through the front door, navigate around furniture, do over-the-shoulder desk pair reviews, gather for Design Loft huddles, wave in hallways, chat in the lounge, and pet the office cat.
-- **Studio Group Chat, Realtime Model Usage & Agent Inspector**: Live `#agy-studio` / `#claude-studio` team chat with `@mentions`, quick prompts (`STATUS?`, `HUDDLE!`, `COFFEE?`, `SHIP IT!`), 24h token burn-rate & cache-hit telemetry, toggleable **Activity Log**, and click-to-inspect **Agent Inspector**.
-- **Interactive Pixel Aquarium**: Click the aquarium in the Coffee Lounge to enter tank view — 14 collectable pixel species, Feed / Bubble Wand / Algae Scrub / Tap cursor tools, LED lighting presets (`Reef`, `Warm`, `Deep`, `Sakura`), toggleable decor, automatic persistence (`data/aquarium.json`), and **+5 coins earned per CLI tool call**.
-- **Built-in Studio Console (`Ctrl+\``)**: Slide-up drawer with streaming **AGY CLI** / **Claude CLI** chat tabs and an integrated local shell protected by loopback-only binding, `HttpOnly; SameSite=Strict` ephemeral cookie, and origin checks.
-- **Interactive Controls**: **Night (Lo-Fi) / Sunset / Day** lighting themes, optional **8-bit WebAudio SFX**, **Demo Team** mode, **+ Agent** spawner, and **Huddle** button.
+- **Tri-Provider Switcher (`CLAUDE` / `AGY` / `OPENCODE`)**: Switch seamlessly between **Claude Code CLI**, **Antigravity (`agy` CLI / App / IDE)**, and **OpenCode** from the 2-tier pixel HUD (`[CLAUDE | AGY | OPENCODE] AGENT OFFICE`). Watches `~/.claude/projects`, `~/.gemini/antigravity-cli/brain`, `~/.gemini/antigravity/brain`, and `~/.gemini/antigravity-ide/brain`.
+- **Live Toggleable Room Plugins**:
+  - **Steins;Gate Plugin (`S;G: ON / OFF`)**: Live-switches Wing 1 between the **Future Gadget Lab** (Makise Kurisu, Okabe Rintaro, Daru, interactive PhoneWave & Divergence Meter `1.048596% ⇄ 1.130205% β`, voiced Lab Visitors, and animated Hououin Kyouma & Kurisu cutscenes) and a clean **Normal Office** Architect Suite.
+  - **Femme Soule's Bar Plugin (`BAR: ON / OFF`)**: Independently expands the east wing into **Femme Soule's Bar** (*Drunken Goddess Reflux*) with an interactive cocktail counter, jukebox, VIP booths, voice clips, and velvet runner entrance. Both plugins can be enabled together or toggled off cleanly.
+- **Per-Room Camera Zoom & Animated Doors**:
+  - **Smooth Per-Room Zoom**: Glide smoothly into any room via the floating **Room Zoom Bar** (`ALL`, `LAB`/`ARCH`, `LIB`, `BUILD`, `STUDIO`, `QA`, `CAFE`, `BAR`), click any room name plaque on the canvas, double-click inside a room, scroll-wheel zoom + drag-to-pan, or use `0`–`7` and `Esc` hotkeys.
+  - **Proximity & Clickable Room Doors**: Sliding glass, timber, cleanroom tech, and swinging speakeasy bar doors automatically open ahead of walking agents and close behind them — or click any door to toggle it with 8-bit chiptune SFX.
+- **6–7 Role-Themed Pixel Office Wings**:
+  - **Future Gadget Lab / Architect Suite** (Lead / Architect), **Library Nook** (Scout / Research), **Build Bench** (Ops / DevOps), **Indie Studio** (Coders), **Playtest Lab** (QA / Reviewer), **Cafe & Lounge** (espresso bar, sofa, strolling/napping office cat, and aquarium), plus optional **Femme Soule's Bar**.
+  - **A\* Pathfinding & Social Interactions**: Agents walk through doors, navigate around furniture, sit naturally in layered office chairs, run over-the-shoulder desk pair reviews, gather for huddles, wave in hallways, chat in the lounge, and pet the office cat.
+- **4-Tab Docked Sidebar (`USAGE`, `IN OFFICE`, `CHAT`, `LOG`)**:
+  - **Usage**: Realtime 24h per-model token usage, burn rate, and cache-hit breakdown filterable by provider (`ALL`, `CLAUDE`, `GEMINI`, `OPENCODE`).
+  - **In Office**: Live agent roster with status pills and a scrollable click-to-inspect **Agent Inspector**.
+  - **Chat**: Docked `#studio` team chat with `@mentions` and quick prompts (`STATUS?`, `HUDDLE!`, `COFFEE?`, `SHIP IT!`).
+  - **Log**: Chronological tool and activity feed.
+- **Interactive Pixel Aquarium**: Click the aquarium in the Cafe Lounge to enter tank view — 14 collectable pixel species, Feed / Bubble Wand / Algae Scrub / Tap cursor tools, LED lighting presets (`Reef`, `Warm`, `Deep`, `Sakura`), toggleable decor, automatic persistence (`data/aquarium.json`), and **+5 coins earned per CLI tool call**.
+- **Built-in Studio Console (`Ctrl+\``)**: Slide-up drawer with streaming CLI chat tabs and an integrated local shell protected by loopback-only binding, `HttpOnly; SameSite=Strict` ephemeral cookie, and origin checks.
+- **1-Click Setup & Zero-Flash Auto-Launch**: Configures hooks safely for Claude Code and/or Antigravity, starts `agent-office serve` detached in the background, and opens a single frameless Chrome/Edge/Chromium app window (`agent-office-app.exe` on Windows uses the GUI subsystem for zero console-window flash).
 
 ---
 
@@ -59,7 +68,7 @@ agent-office setup --agy         # Configure Antigravity (agy CLI & App) hooks o
 agent-office setup --all         # Configure both CLIs explicitly
 agent-office setup --no-launch   # Install hooks without opening the office window
 agent-office setup --dry-run     # Preview changes without modifying any files
-agent-office setup --uninstall   # Cleanly remove all Agent Virtual Office hooks
+agent-office setup --uninstall   # Cleanly remove all Agent Office hooks
 ```
 
 ### Run Without Installing Hooks
@@ -152,9 +161,20 @@ function agyapp {
 
 ---
 
+## Keyboard Shortcuts
+
+| Key | Action |
+| :--- | :--- |
+| `1` – `7` | Smooth camera zoom into each office wing |
+| `0` / `Esc` | Reset zoom to full office overview (or exit Aquarium) |
+| `+` / `-` / Wheel | Zoom in / out smoothly (drag canvas to pan while zoomed) |
+| `Ctrl+\`` | Toggle Built-in Studio Console drawer |
+
+---
+
 ## How Auto-Launch Works & Environment Variables
 
-`agent-office auto-launch` coordinates startup safely across both CLIs and Antigravity App:
+`agent-office auto-launch` coordinates startup safely across CLIs and Antigravity App:
 
 1. Checks `http://127.0.0.1:3847/api/state` over a tight-timeout loopback TCP connection.
 2. Uses a short-lived temp lock file (6s TTL) so concurrent launches never spawn duplicate servers or windows.
@@ -170,7 +190,7 @@ function agyapp {
 
 ## Project Structure
 
-- `Cargo.toml` & `src/` — Native Rust backend and CLI (`main.rs`, `server.rs`, `state.rs`, `watcher.rs`, `watcher_agy.rs`, `usage_tracker.rs`, `agy_adapter.rs`, `aquarium.rs`, `cli_runner.rs`, `terminal.rs`, `hooks.rs`, `setup.rs`, `util.rs`, and Windows GUI launcher `src/bin/agent_office_app.rs`)
-- `public/` — 2D pixel office canvas renderer, A\* map, social interaction director, group chat, interactive aquarium, retro game arcade (including embedded Pokémon Claude Red), Studio Console UI, and pixel-art assets
+- `Cargo.toml` & `src/` — Native Rust backend and CLI (`main.rs`, `server.rs`, `state.rs`, `watcher.rs`, `watcher_agy.rs`, `usage_tracker.rs`, `agy_adapter.rs`, `opencode_adapter.rs`, `aquarium.rs`, `cli_runner.rs`, `terminal.rs`, `hooks.rs`, `setup.rs`, `util.rs`, and Windows GUI launcher `src/bin/agent_office_app.rs`)
+- `public/` — 2D pixel office canvas renderer, per-room camera zoom, animated doors, A\* pathfinding, social interaction director, modular plugins (`public/plugins/steins-gate-plugin.js`, `public/plugins/femme-bar-plugin.js`), docked 4-tab sidebar & group chat, interactive aquarium, Studio Console UI, and pixel-art assets
 - `setup.bat` / `setup.sh` — 1-click build & hook installers
 - `start-office.bat` — Quick Windows zero-flash launcher
