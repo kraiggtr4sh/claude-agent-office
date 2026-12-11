@@ -157,6 +157,7 @@ const DEFAULT_NAMES = {
 };
 
 const AGY_MASCOT_NAMES = ['Agy', 'Orbit Ray', 'Manta', 'Agy Jr.'];
+const OPENCODE_MASCOT_NAMES = ['OpenCode', 'Violet Claw', 'Shell', 'OpenCode Jr.'];
 
 const CLAUDE_TO_AGY_NAME = {
   Claude: 'Agy',
@@ -164,6 +165,31 @@ const CLAUDE_TO_AGY_NAME = {
   'Opus Crab': 'Orbit Ray',
   Pinchy: 'Manta',
   'Claude Jr.': 'Agy Jr.',
+};
+
+const CLAUDE_TO_OPENCODE_NAME = {
+  Claude: 'OpenCode',
+  Clawd: 'OpenCode',
+  'Opus Crab': 'Violet Claw',
+  Pinchy: 'Shell',
+  'Claude Jr.': 'OpenCode Jr.',
+};
+
+const OPENCODE_TO_CLAUDE_NAME = {
+  OpenCode: 'Claude',
+  'Violet Claw': 'Opus Crab',
+  Shell: 'Pinchy',
+  'OpenCode Jr.': 'Claude Jr.',
+};
+
+const AGY_TO_OPENCODE_NAME = {
+  Agy: 'OpenCode',
+  'Orbit Ray': 'Violet Claw',
+  Orbit: 'Violet Claw',
+  Manta: 'Shell',
+  'Nova Ray': 'Shell',
+  'Gemini Ray': 'Violet Claw',
+  'Agy Jr.': 'OpenCode Jr.',
 };
 
 const AGY_TO_CLAUDE_NAME = {
@@ -179,8 +205,14 @@ const AGY_TO_CLAUDE_NAME = {
 export function getDisplayFishName(fish, provider = 'claude') {
   if (!fish) return '';
   if (fish.species !== 'clawd_crab') return fish.name;
+  if (provider === 'opencode') {
+    return CLAUDE_TO_OPENCODE_NAME[fish.name]
+      || AGY_TO_OPENCODE_NAME[fish.name]
+      || OPENCODE_TO_CLAUDE_NAME[fish.name]
+      || fish.name;
+  }
   if (provider === 'agy') return CLAUDE_TO_AGY_NAME[fish.name] || fish.name;
-  return AGY_TO_CLAUDE_NAME[fish.name] || fish.name;
+  return AGY_TO_CLAUDE_NAME[fish.name] || OPENCODE_TO_CLAUDE_NAME[fish.name] || fish.name;
 }
 
 const WATER_TOP = 34;
@@ -402,8 +434,10 @@ export class AquariumEngine {
     if (this.data.fish.length >= 24) return { ok: false, reason: 'Tank is full (max 24 fish)!' };
 
     this.data.coins -= sp.cost;
-    const pool = (speciesId === 'clawd_crab' && this.provider === 'agy')
-      ? AGY_MASCOT_NAMES
+    const pool = speciesId === 'clawd_crab'
+      ? (this.provider === 'agy' ? AGY_MASCOT_NAMES
+        : this.provider === 'opencode' ? OPENCODE_MASCOT_NAMES
+          : (DEFAULT_NAMES[speciesId] || ['Bubbles']))
       : (DEFAULT_NAMES[speciesId] || ['Bubbles']);
     const defaultName = pool[Math.floor(Math.random() * pool.length)];
     const fish = {
@@ -866,8 +900,10 @@ export class AquariumEngine {
       if (egg.timer <= 0) {
         this.eggs.splice(i, 1);
         const sp = SPECIES_MAP.get(egg.species) || FISH_SPECIES[0];
-        const pool = (egg.species === 'clawd_crab' && this.provider === 'agy')
-          ? AGY_MASCOT_NAMES
+        const pool = egg.species === 'clawd_crab'
+          ? (this.provider === 'agy' ? AGY_MASCOT_NAMES
+            : this.provider === 'opencode' ? OPENCODE_MASCOT_NAMES
+              : (DEFAULT_NAMES[egg.species] || ['Bubbles']))
           : (DEFAULT_NAMES[egg.species] || ['Bubbles']);
         const babyName = `${pool[Math.floor(Math.random() * pool.length)]} Jr`;
         const baby = {
@@ -1776,7 +1812,9 @@ export class AquariumEngine {
     // Top-left crisp Aquarium Banner & Hint (with custom pixel coin icon)
     const hintFont = Math.max(10, Math.round(4.8 * s));
     ctx.font = `700 ${hintFont}px Consolas, "Courier New", monospace`;
-    const reefTitle = this.provider === 'agy' ? 'AGY TANK' : 'CLAUDE TANK';
+    const reefTitle = this.provider === 'agy'
+      ? 'AGY TANK'
+      : this.provider === 'opencode' ? 'OPENCODE TANK' : 'CLAUDE TANK';
     const cleanPct = Math.round(this.data.cleanliness ?? 100);
     const toolHints = {
       feed: 'CLICK WATER TO FEED',

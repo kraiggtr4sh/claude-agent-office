@@ -3,6 +3,7 @@
 // Office agent registry, hook & transcript event processor, demo director, and lifecycle sweeper.
 
 use crate::agy_adapter::{is_agy_payload, normalize_agy_hook};
+use crate::opencode_adapter::{is_opencode_payload, normalize_opencode_hook};
 use crate::aquarium::AquariumState;
 use crate::util::{hash_str_js, now_ms, path_basename, random_hex, summarize_tool_input, truncate_chars};
 use rand::Rng;
@@ -167,6 +168,7 @@ pub fn map_tool_status(tool_name: &str) -> (&'static str, &'static str) {
 fn role_name_pool(role: &str, provider: &str) -> &'static [&'static str] {
     match role {
         "lead" if provider == "agy" => &["Makise Kurisu", "Agy Lead", "Gemini Chief", "Gravity Lead"],
+        "lead" if provider == "opencode" => &["Makise Kurisu", "OpenCode Lead", "Terminal Chief", "Repo Lead"],
         "lead" => &["Makise Kurisu", "Claude Chief", "Architect", "Main Dev"],
         "explore" => &["Scout", "Explorer", "Seeker", "Tracker"],
         "plan" => &["Planner", "Strategist", "Blueprint"],
@@ -324,6 +326,7 @@ pub struct OfficeHub {
     data_dir: PathBuf,
     sse_tx: broadcast::Sender<SseMessage>,
     connected_clients: AtomicUsize,
+    usage: Mutex<Option<Arc<crate::usage_tracker::UsageTracker>>>,
 }
 
 impl OfficeHub {
@@ -351,7 +354,12 @@ impl OfficeHub {
             data_dir,
             sse_tx,
             connected_clients: AtomicUsize::new(0),
+            usage: Mutex::new(None),
         })
+    }
+
+    pub fn attach_usage_tracker(&self, tracker: Arc<crate::usage_tracker::UsageTracker>) {
+        *self.usage.lock().unwrap() = Some(tracker);
     }
 
     pub fn subscribe_sse(&self) -> broadcast::Receiver<SseMessage> {
@@ -790,6 +798,8 @@ impl OfficeHub {
     pub fn handle_hook_payload(self: &Arc<Self>, raw_payload: Value) {
         let payload = if is_agy_payload(&raw_payload) {
             normalize_agy_hook(&raw_payload)
+        } else if is_opencode_payload(&raw_payload) {
+            normalize_opencode_hook(&raw_payload)
         } else {
             raw_payload
         };
@@ -817,8 +827,32 @@ impl OfficeHub {
             .and_then(|m| m.get("_agy"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let hook_provider = if is_agy { "agy" } else { "claude" };
+        let is_opencode = obj
+            .and_then(|m| m.get("_opencode"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let hook_provider = if is_agy {
+            "agy"
+        } else if is_opencode {
+            "opencode"
+        } else {
+            "claude"
+        };
         let now = now_ms();
+
+        let usage_report = if is_opencode && event_name == "Usage" {
+            let token = |k: &str| obj.and_then(|m| m.get(k)).and_then(|v| v.as_u64()).unwrap_or(0);
+            let report = (
+                get_str("model").unwrap_or_else(|| "unknown".to_string()),
+                token("input_tokens"),
+                token("cache_read_tokens"),
+                token("cache_write_tokens"),
+                token("output_tokens"),
+            );
+            (report.1 + report.2 + report.3 + report.4 > 0).then_some(report)
+        } else {
+            None
+        };
 
         let mut delayed_remove: Option<(String, u64)> = None;
         let mut aquarium_broadcast: Option<AquariumState> = None;
@@ -945,7 +979,7 @@ impl OfficeHub {
                         inner.worldline = "sg".to_string();
                         inner.worldline_reason.clear();
                     }
-                    if is_agy {
+                    if is_agy || is_opencode {
                         record_tool_use(&mut inner, &mut aquarium_broadcast);
                     } else if let Some(existing) = inner.agents.get_mut(&agent_key) {
                         let tname = get_str("tool_name")
@@ -1127,6 +1161,7 @@ impl OfficeHub {
                         },
                     );
                 }
+                "Usage" => {}
                 _ => {
                     Self::upsert_agent_locked(
                         &mut inner,
@@ -1144,10 +1179,10 @@ impl OfficeHub {
                 }
             }
 
-            if is_agy {
+            if is_agy || is_opencode {
                 if let Some(a) = inner.agents.get_mut(&agent_key) {
-                    a.source = "agy-hook".to_string();
-                    a.provider = "agy".to_string();
+                    a.source = if is_agy { "agy-hook" } else { "opencode-hook" }.to_string();
+                    a.provider = hook_provider.to_string();
                 }
             }
 
@@ -1158,6 +1193,17 @@ impl OfficeHub {
             self.broadcast_json("aquarium", &aq);
         }
         self.broadcast_json("state", &snapshot);
+
+        if let Some((model, inp, cache_read, cache_write, out)) = usage_report {
+            let tracker = self.usage.lock().unwrap().clone();
+            if let Some(tracker) = tracker {
+                if let Some(usage_snapshot) =
+                    tracker.record_report("opencode", &model, inp, cache_read, cache_write, out)
+                {
+                    self.broadcast_json("usage", &usage_snapshot);
+                }
+            }
+        }
 
         if let Some((remove_key, delay_ms)) = delayed_remove {
             let hub = Arc::clone(self);
@@ -1185,7 +1231,9 @@ impl OfficeHub {
             let mut inner = self.inner.lock().unwrap();
 
             if let Some(existing) = inner.agents.get(&agent_key) {
-                if (existing.source == "hook" || existing.source == "agy-hook")
+                if (existing.source == "hook"
+                    || existing.source == "agy-hook"
+                    || existing.source == "opencode-hook")
                     && now.saturating_sub(existing.last_active_at) < 3000
                 {
                     return;

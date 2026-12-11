@@ -3,16 +3,21 @@
 // live typing indicator, @mention highlighting, and interactive user -> agent replies.
 
 const ROLE_META = {
-  lead:      { label: 'LAB 004', color: '#ffbd59' },
-  lab_okabe: { label: 'LAB 001', color: '#ff944d' },
-  lab_daru:  { label: 'LAB 003', color: '#7bd389' },
-  plan:      { label: 'PLAN',    color: '#c89bff' },
-  coder:     { label: 'CODER',   color: '#64e38c' },
-  explore:   { label: 'SCOUT',   color: '#5ce1e6' },
-  devops:    { label: 'OPS',     color: '#ff9b5e' },
-  reviewer:  { label: 'QA',      color: '#f28599' },
-  subagent:  { label: 'AGENT',   color: '#b8a8ff' },
-  user:      { label: 'YOU',     color: '#ffe082' },
+  lead:       { label: 'LAB 004', color: '#ffbd59' },
+  lab_okabe:  { label: 'LAB 001', color: '#ff944d' },
+  lab_daru:   { label: 'LAB 003', color: '#7bd389' },
+  lab_mayuri: { label: 'LAB 002', color: '#7ad4ff' },
+  lab_suzuha: { label: 'LAB 008', color: '#7bd389' },
+  lab_faris:  { label: 'LAB 007', color: '#ff8ec7' },
+  lab_luka:   { label: 'LAB 006', color: '#ff7b7b' },
+  bar_femme:  { label: 'REFLUX BAR', color: '#ff6ec7' },
+  plan:       { label: 'PLAN',    color: '#c89bff' },
+  coder:      { label: 'CODER',   color: '#64e38c' },
+  explore:    { label: 'SCOUT',   color: '#5ce1e6' },
+  devops:     { label: 'OPS',     color: '#ff9b5e' },
+  reviewer:   { label: 'QA',      color: '#f28599' },
+  subagent:   { label: 'AGENT',   color: '#b8a8ff' },
+  user:       { label: 'YOU',     color: '#ffe082' },
 };
 
 const TAG_STYLE = {
@@ -24,6 +29,7 @@ const TAG_STYLE = {
   WAVE:    'tag-wave',
   CAT:     'tag-cat',
   TEAM:    'tag-team',
+  VISIT:   'tag-visit',
 };
 
 const AMBIENT_THREADS = [
@@ -62,6 +68,9 @@ const AMBIENT_THREADS = [
       (a, b) => `Love to see it @${firstWord(a.name)} — ready to ship!`,
     ],
   },
+];
+
+const AMBIENT_THREADS_SG = [
   {
     tag: 'TEAM',
     lines: [
@@ -156,6 +165,7 @@ export class StudioGroupChat {
     this.ambientPending = false;
     this.welcomePosted = false;
     this.worldline = 'sg';
+    this.steinsGateEnabled = true;
 
     this.bindEvents(quickButtons || []);
     this.setPane('chat');
@@ -164,6 +174,10 @@ export class StudioGroupChat {
 
   setWorldline(wl) {
     this.worldline = wl === 'sg0' ? 'sg0' : 'sg';
+  }
+
+  setSteinsGateEnabled(enabled) {
+    this.steinsGateEnabled = Boolean(enabled);
   }
 
   bindEvents(quickButtons) {
@@ -192,17 +206,18 @@ export class StudioGroupChat {
 
   setProvider(provider) {
     if (this.channelLabelEl) {
-      this.channelLabelEl.textContent = provider === 'agy' ? '#agy-studio' : '#claude-studio';
+      this.channelLabelEl.textContent =
+        provider === 'agy' ? '#agy-studio' : provider === 'opencode' ? '#opencode-hub' : '#claude-studio';
     }
   }
 
   setPane(pane) {
-    this.activePane = pane === 'log' ? 'log' : 'chat';
+    this.activePane = pane || 'chat';
     const isChat = this.activePane === 'chat';
     if (this.tabChatBtn) this.tabChatBtn.classList.toggle('active', isChat);
-    if (this.tabLogBtn) this.tabLogBtn.classList.toggle('active', !isChat);
+    if (this.tabLogBtn) this.tabLogBtn.classList.toggle('active', this.activePane === 'log');
     if (this.chatPaneEl) this.chatPaneEl.hidden = !isChat;
-    if (this.logPaneEl) this.logPaneEl.hidden = isChat;
+    if (this.logPaneEl) this.logPaneEl.hidden = this.activePane !== 'log';
     if (isChat) {
       this.unreadCount = 0;
       this.updateUnreadBadge();
@@ -320,12 +335,24 @@ export class StudioGroupChat {
       avatar.textContent = 'YOU';
     } else {
       const rawIdx = Math.abs(msg.avatarIndex || 0);
-      if (rawIdx === 0 || rawIdx === 6 || rawIdx === 7) {
+      if (rawIdx === 12) {
+        avatar.style.backgroundImage = "url('/assets/characters/femme_sheet.png?v=1')";
+        avatar.style.backgroundSize = '256px 96px';
+        avatar.style.backgroundPosition = '-38px -1px';
+      } else if (this.steinsGateEnabled && (rawIdx === 0 || (rawIdx >= 6 && rawIdx <= 11))) {
         const sheet = rawIdx === 0
-          ? '/assets/characters/kurisu_sheet.png?v=13'
+          ? '/assets/characters/kurisu_sheet.png?v=14'
           : rawIdx === 6
-            ? (this.worldline === 'sg0' ? '/assets/characters/okabe_zero_sheet.png?v=3' : '/assets/characters/okabe_sheet.png?v=3')
-            : '/assets/characters/daru_sheet.png?v=3';
+            ? (this.worldline === 'sg0' ? '/assets/characters/okabe_zero_sheet.png?v=6' : '/assets/characters/okabe_sheet.png?v=6')
+            : rawIdx === 7
+              ? '/assets/characters/daru_sheet.png?v=5'
+              : rawIdx === 8
+                ? '/assets/characters/mayuri_sheet.png?v=3'
+                : rawIdx === 9
+                  ? '/assets/characters/suzuha_sheet.png?v=3'
+                  : rawIdx === 10
+                    ? '/assets/characters/faris_sheet.png?v=3'
+                    : '/assets/characters/luka_sheet.png?v=3';
         avatar.style.backgroundImage = `url('${sheet}')`;
         avatar.style.backgroundSize = '256px 96px';
         avatar.style.backgroundPosition = '-38px -1px';
@@ -423,40 +450,65 @@ export class StudioGroupChat {
       return lower.includes(`@${first}`) || lower.includes(e.name.toLowerCase()) || lower.includes(`@${e.role}`);
     });
 
-    // Steins;Gate / Steins;Gate 0 worldline & Future Gadget Lab commands!
-    if (/^\/(sg0|beta|zero|quota)\b|\b(out of quota|ran out of quota|no quota|steins;?gate 0|beta worldline)\b/i.test(lower)) {
-      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'worldline', worldline: 'sg0', text: rawText });
+    // Femme Soule's Bar (/drink, /bar, reflux, femme) command
+    if (/^\/(drink|bar|reflux)\b|\b(femme|reflux|pour a drink|bar tender|cocktail)\b/i.test(lower)) {
+      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'bar_drink', text: rawText });
       return;
     }
-    if (/^\/(sg|steinsgate|restore)\b|\b(steins;?gate worldline|back to 1\.048596|quota back|quota restored)\b/i.test(lower)) {
-      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'worldline', worldline: 'sg', text: rawText });
-      return;
-    }
-    if (/^\/roundtable\b|\b(round table|lab meeting)\b/i.test(lower)) {
-      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'roundtable', text: rawText });
-      return;
-    }
-    if (/^\/phonewave\b|\b(phonewave|d-mail|dmail|gel-?nana|microwave)\b/i.test(lower)) {
-      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'phonewave', text: rawText });
-      return;
-    }
-    if (/\b(el psy kongroo|kongroo|kyouma|amadeus|dr\.?\s*pepper|christina|divergence)\b/i.test(lower)) {
-      const okabe = active.find((e) => e.avatarIndex === 6) || active[0];
-      const kurisu = active.find((e) => e.avatarIndex === 0);
-      const isZero = this.worldline === 'sg0';
-      const responders = kurisu && okabe !== kurisu ? [okabe, kurisu] : [okabe];
-      const replies = isZero
-        ? [
-          '1.130205%... Hououin Kyouma is sealed on this worldline. Waiting for quota to return.',
-          '[Amadeus Kurisu]: Do not lose hope, Okabe. Even on the β line, we keep moving.',
-        ]
-        : [
-          'Fwahaha! El Psy Kongroo! The Future Gadget Lab stands ready on 1.048596%!',
-          'Honestly, stop posing and grab a Dr Pepper before the PhoneWave overheats.',
-        ];
-      if (this.onUserPromptActions) this.onUserPromptActions({ type: 'wave', agents: responders });
-      this.scheduleReplies(responders, replies, 'TEAM');
-      return;
+
+    // Steins;Gate / Steins;Gate 0 worldline & Future Gadget Lab commands (only active when Steins;Gate plugin is ON)
+    if (this.steinsGateEnabled) {
+      if (/^\/(sg0|beta|zero|quota)\b|\b(out of quota|ran out of quota|no quota|steins;?gate 0|beta worldline)\b/i.test(lower)) {
+        if (this.onUserPromptActions) this.onUserPromptActions({ type: 'worldline', worldline: 'sg0', text: rawText });
+        return;
+      }
+      if (/^\/(sg|steinsgate|restore)\b|\b(steins;?gate worldline|back to 1\.048596|quota back|quota restored)\b/i.test(lower)) {
+        if (this.onUserPromptActions) this.onUserPromptActions({ type: 'worldline', worldline: 'sg', text: rawText });
+        return;
+      }
+      if (/^\/roundtable\b|\b(round table|lab meeting)\b/i.test(lower)) {
+        if (this.onUserPromptActions) this.onUserPromptActions({ type: 'roundtable', text: rawText });
+        return;
+      }
+      if (/^\/phonewave\b|\b(phonewave|d-mail|dmail|gel-?nana|microwave)\b/i.test(lower)) {
+        if (this.onUserPromptActions) this.onUserPromptActions({ type: 'phonewave', text: rawText });
+        return;
+      }
+      if (/^\/visit\b|\b(mayushii|mayuri|tutturu|suzuha|faris|nyannyan|luka|lukako|ruka|lab visit|visitor)\b/i.test(lower)) {
+        let who = null;
+        if (/\b(mayushii|mayuri|tutturu)\b/i.test(lower)) who = 'mayuri';
+        else if (/\bsuzuha\b/i.test(lower)) who = 'suzuha';
+        else if (/\b(faris|nyannyan)\b/i.test(lower)) who = 'faris';
+        else if (/\b(luka|lukako|ruka)\b/i.test(lower)) who = 'luka';
+        if (this.onUserPromptActions) this.onUserPromptActions({ type: 'visit', visitor: who, text: rawText });
+        return;
+      }
+      if (/^\/kyouma\b|\b(wagana|waga na|hououin kyouma|mad scientist|kyouma cutscene|cutscene)\b/i.test(lower)) {
+        if (this.onUserPromptActions) this.onUserPromptActions({ type: 'kyouma', text: rawText });
+        return;
+      }
+      if (/^\/kurisu\b|\b(tina mo kinshi|kurisutina|za zombie|urusai|kurisu cutscene)\b/i.test(lower)) {
+        if (this.onUserPromptActions) this.onUserPromptActions({ type: 'kurisu', text: rawText });
+        return;
+      }
+      if (/\b(el psy kongroo|kongroo|kyouma|amadeus|dr\.?\s*pepper|christina|divergence)\b/i.test(lower)) {
+        const okabe = active.find((e) => e.avatarIndex === 6) || active[0];
+        const kurisu = active.find((e) => e.avatarIndex === 0);
+        const isZero = this.worldline === 'sg0';
+        const responders = kurisu && okabe !== kurisu ? [okabe, kurisu] : [okabe];
+        const replies = isZero
+          ? [
+            '1.130205%... Hououin Kyouma is sealed on this worldline. Waiting for quota to return.',
+            '[Amadeus Kurisu]: Do not lose hope, Okabe. Even on the β line, we keep moving.',
+          ]
+          : [
+            'Fwahaha! El Psy Kongroo! The Future Gadget Lab stands ready on 1.048596%!',
+            'Honestly, stop posing and grab a Dr Pepper before the PhoneWave overheats.',
+          ];
+        if (this.onUserPromptActions) this.onUserPromptActions({ type: 'wave', agents: responders });
+        this.scheduleReplies(responders, replies, 'TEAM');
+        return;
+      }
     }
 
     // Determine intent & trigger real canvas actions + replies!
@@ -567,7 +619,10 @@ export class StudioGroupChat {
     if (peers.length === 0) return;
     const b = pick(peers);
 
-    const thread = pick(this.worldline === 'sg0' ? AMBIENT_THREADS_SG0 : AMBIENT_THREADS);
+    const threadPool = !this.steinsGateEnabled
+      ? AMBIENT_THREADS
+      : (this.worldline === 'sg0' ? AMBIENT_THREADS_SG0 : [...AMBIENT_THREADS, ...AMBIENT_THREADS_SG]);
+    const thread = pick(threadPool);
     this.ambientPending = true;
     this.setTyping(a.name, 900);
 

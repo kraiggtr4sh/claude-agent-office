@@ -69,6 +69,38 @@ export const CHARACTER_STYLES = [
     pants: '#a68d65',
     accessory: 'cap', accColor: '#557346',
   },
+  {
+    name: 'Mayuri Shiina',
+    skin: '#ffe7ca', skinShade: '#f0c29e',
+    hair: '#242942', hairHi: '#485273',
+    shirt: '#8cd4ff', shirtShade: '#60b2e8',
+    pants: '#fcfdff',
+    accessory: 'cap', accColor: '#6ebef2',
+  },
+  {
+    name: 'Suzuha Amane',
+    skin: '#ffdfbd', skinShade: '#e3b288',
+    hair: '#6e442c', hairHi: '#9e6a47',
+    shirt: '#f5f2e8', shirtShade: '#d6cfbf',
+    pants: '#4d6142',
+    accessory: 'none', accColor: '#e07b39',
+  },
+  {
+    name: 'Faris NyanNyan',
+    skin: '#ffe8d0', skinShade: '#ebbd9b',
+    hair: '#f279b5', hairHi: '#ffb8d9',
+    shirt: '#2a2436', shirtShade: '#fcfbff',
+    pants: '#fcfbff',
+    accessory: 'catears', accColor: '#ff5ca8',
+  },
+  {
+    name: 'Luka Urushibara',
+    skin: '#ffe9d4', skinShade: '#e8be9e',
+    hair: '#222033', hairHi: '#4c4969',
+    shirt: '#fcfbff', shirtShade: '#d9d8e8',
+    pants: '#e03636',
+    accessory: 'none', accColor: '#e03636',
+  },
 ];
 
 const OUT = '#171324';
@@ -95,25 +127,44 @@ export function drawCharacter(ctx, cx, footY, opts) {
     selected = false,
     hovered = false,
     worldline = 'sg',
+    steinsGateEnabled = true,
+    drunk = false,
     t = 0,
   } = opts;
 
-  const isZero = worldline === 'sg0';
+  const isZero = steinsGateEnabled && worldline === 'sg0';
   const rawIdx = Math.abs(styleIndex);
-  const customSheetKey = rawIdx === 0
-    ? 'char_kurisu'
-    : rawIdx === 6
-      ? (isZero ? 'char_okabe_zero' : 'char_okabe')
-      : rawIdx === 7
-        ? 'char_daru'
-        : null;
+
+  // Custom 8x3 HD character sheets: Femme Soule (12, Bar plugin) & Steins;Gate Lab Members (0, 6..11, S;G plugin)
+  const customSheetKey = rawIdx === 12
+    ? (drunk ? 'char_femme_drunk' : 'char_femme')
+    : !steinsGateEnabled
+      ? null
+      : rawIdx === 0
+        ? 'char_kurisu'
+        : rawIdx === 6
+          ? (isZero ? 'char_okabe_zero' : 'char_okabe')
+          : rawIdx === 7
+            ? 'char_daru'
+            : rawIdx === 8
+              ? 'char_mayuri'
+              : rawIdx === 9
+                ? 'char_suzuha'
+                : rawIdx === 10
+                  ? 'char_faris'
+                  : rawIdx === 11
+                    ? 'char_luka'
+                    : null;
   const idx = rawIdx % 6;
   const chibiSheet = customSheetKey ? getAsset(customSheetKey) : null;
   if (chibiSheet) {
-    // 256x96 sheet: 3 rows (0=front/down, 1=back/up, 2=side/right; flipped for left) x 8 cols (32x32 each)
-    // Drawn at 29x29 logical world units (1:1 square pixels) -> ~15x27 visible body, matching char_0..5 (14x28)!
-    const drawSize = 29;
-    const sxBase = Math.round(cx - drawSize / 2);
+    // Dynamic 8x3 sheet slicer (supports both legacy 256x96 and HD 3520x1320 sheets)
+    const fw = (chibiSheet.naturalWidth || chibiSheet.width) / 8;
+    const fh = (chibiSheet.naturalHeight || chibiSheet.height) / 3;
+    const isHiRes = fw > 32;
+    const drawH = isHiRes ? 32 : 29;
+    const drawW = Math.round(drawH * (fw / fh));
+    const sxBase = Math.round(cx - drawW / 2);
     if (selected || hovered) {
       const boxBase = Math.round(cx - 8);
       ctx.fillStyle = selected ? 'rgba(255, 190, 85, 0.35)' : 'rgba(92, 225, 230, 0.25)';
@@ -125,15 +176,19 @@ export function drawCharacter(ctx, cx, footY, opts) {
       ctx.fillRect(boxBase + 16, Math.round(footY - 3), 1, 5);
     }
 
-    // Soft pixel ground shadow (same 12x3 footprint as existing characters)
+    // Soft pixel ground shadow
     px(ctx, cx - 6, footY - 2, 12, 3, 'rgba(10, 8, 18, 0.42)');
 
-    // cols: 0-2 walk (0=walk_l, 1=idle, 2=walk_r), 3-4 type, 5-6 read, 7 seated idle
+    // 3 rows: 0=front/down, 1=back/up, 2=side/right (flipped for left)
+    // HD cols: 0-2 walk, 3-4 sit/type, 5-6 read, 7 standing idle
     const row = facing === 'up' ? 1 : (facing === 'right' || facing === 'left') ? 2 : 0;
     const flipX = facing === 'left';
 
-    let col = 1; // standing idle
-    if (walking) {
+    let col = isHiRes ? 7 : 1; // standing idle
+    if (rawIdx === 12 && drunk) {
+      // Full 8-frame Drunken Goddess Reflux drinking & tipsy swaying loop!
+      col = Math.floor(t * 5.2) % 8;
+    } else if (walking) {
       const cycle = [0, 1, 2, 1];
       col = cycle[Math.floor(t * 9) % 4];
     } else if (reading) {
@@ -141,15 +196,18 @@ export function drawCharacter(ctx, cx, footY, opts) {
     } else if (typing) {
       col = 3 + (Math.floor(t * 7.5) % 2);
     } else if (seated) {
-      col = 7;
+      col = isHiRes ? 3 : 7;
     }
 
     const waveHop = waving ? (Math.floor(t * 7) % 2 === 0 ? -2 : 0) : 0;
-    const drawY = Math.round(footY - 28 + (seated ? 2 : 0) + waveHop);
+    // Seated frames sit naturally inside the split office chair (tucked against the desk, mesh backrest covering lower torso)
+    const sitOffsetY = seated ? (facing === 'up' ? 1 : 0) : 0;
+    const drawY = Math.round(footY - (isHiRes ? 31 : 28) + sitOffsetY + waveHop);
 
     const isAmadeus = isZero && rawIdx === 0;
     ctx.save();
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = isHiRes;
+    if (isHiRes) ctx.imageSmoothingQuality = 'high';
     if (isAmadeus) {
       // Steins;Gate 0 Beta Worldline: Makise Kurisu manifests as Amadeus [Kurisu] AI hologram!
       ctx.globalAlpha = 0.80 + Math.sin(t * 7.5) * 0.06;
@@ -157,32 +215,34 @@ export function drawCharacter(ctx, cx, footY, opts) {
     if (flipX) {
       ctx.translate(Math.round(cx), 0);
       ctx.scale(-1, 1);
-      ctx.drawImage(chibiSheet, col * 32, row * 32, 32, 32, -Math.round(drawSize / 2), drawY, drawSize, drawSize);
+      ctx.drawImage(chibiSheet, col * fw, row * fh, fw, fh, -Math.round(drawW / 2), drawY, drawW, drawH);
     } else {
-      ctx.drawImage(chibiSheet, col * 32, row * 32, 32, 32, sxBase, drawY, drawSize, drawSize);
+      ctx.drawImage(chibiSheet, col * fw, row * fh, fw, fh, sxBase, drawY, drawW, drawH);
     }
     ctx.restore();
 
     if (isAmadeus) {
-      // Subtle crimson-gold Amadeus hologram scanlines & floating data pixels
       const scanOff = Math.floor(t * 14) % 4;
       ctx.fillStyle = 'rgba(255, 92, 92, 0.24)';
-      for (let sy = drawY + 4 + scanOff; sy < drawY + 26; sy += 4) {
+      for (let sy = drawY + 4 + scanOff; sy < drawY + drawH - 3; sy += 4) {
         ctx.fillRect(Math.round(cx - 7), sy, 14, 1);
       }
       const moteY = drawY + 18 - (Math.floor(t * 10) % 14);
       px(ctx, cx + 6, moteY, 1, 1, '#ff7b7b');
       px(ctx, cx - 7, moteY + 3, 1, 1, '#ffcf70');
-      // Holographic projection base ring under feet
       ctx.fillStyle = 'rgba(255, 88, 88, 0.32)';
       ctx.fillRect(Math.round(cx - 7), Math.round(footY - 1), 14, 1);
     }
 
-    if (coffee && !walking && !isAmadeus) {
+    if (coffee && !walking && !isAmadeus && !(rawIdx === 12 && drunk)) {
       const mx = Math.round(cx + 5);
-      const my = drawY + 18;
-      if (rawIdx === 6 || rawIdx === 0) {
-        // Iconic crimson Dr Pepper can (intellectual drink for the chosen ones!)
+      const my = drawY + (isHiRes ? 20 : 18);
+      if (rawIdx === 12) {
+        // Glowing Reflux pink cocktail glass
+        px(ctx, mx, my - 1, 3, 4, '#ff6ec7');
+        px(ctx, mx + 1, my - 2, 1, 1, '#ffd4f0');
+      } else if (steinsGateEnabled && (rawIdx === 6 || rawIdx === 0)) {
+        // Iconic crimson Dr Pepper can
         px(ctx, mx, my - 1, 3, 4, '#8f1b2b');
         px(ctx, mx, my - 1, 3, 1, '#d8dee9');
         px(ctx, mx + 1, my + 1, 1, 1, '#f7f3eb');
@@ -191,6 +251,12 @@ export function drawCharacter(ctx, cx, footY, opts) {
         px(ctx, mx + 1, my, 1, 1, '#5c3824');
         if (Math.floor(t * 4) % 2 === 0) px(ctx, mx + 1, my - 2, 1, 1, 'rgba(255,255,255,0.65)');
       }
+    }
+    if (rawIdx === 12 && drunk) {
+      // Tipsy pink sparkle bubbles drifting beside Femme Soule!
+      const by = drawY + 10 - (Math.floor(t * 9) % 10);
+      px(ctx, Math.round(cx + 8), by, 2, 2, '#ff85d4');
+      px(ctx, Math.round(cx - 9), by + 4, 2, 2, '#ffd4f0');
     }
     return;
   }
@@ -229,7 +295,7 @@ export function drawCharacter(ctx, cx, footY, opts) {
     }
 
     const waveHop = waving ? (Math.floor(t * 7) % 2 === 0 ? -2 : 0) : 0;
-    const drawY = Math.round(footY - 30 + (seated ? 3 : 0) + waveHop);
+    const drawY = Math.round(footY - 30 + (seated ? 2 : 0) + waveHop);
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -497,15 +563,211 @@ function drawPcSprite(ctx, x, y, screenMode, t, idx = 0) {
   return true;
 }
 
-export function drawChair(ctx, cx, cy, accent = '#3b425c') {
+// Split back-facing office chair (off_chair_warm / off_chair_dark, 32x64 -> 16x32):
+//   Tucked under the desk at (cy - 22) so the occupant sits INSIDE the seat rather than on the top rim.
+//   Part 1 (drawChairTop,  srcY 0..24 -> h 12): drawn BEHIND seated agent so head/hat/shoulders stay above top rim
+//   Part 2 (drawChairBack, srcY 24..64 -> h 20): drawn IN FRONT of seated agent so mesh backrest & armrests cover hips/legs
+const CHAIR_SPLIT_SRC_Y = 24;
+const CHAIR_SPLIT_DRAW_Y = 12;
+const CHAIR_OFFSET_Y = 22;
+
+export function drawChairTop(ctx, cx, cy, accent = '#3b425c') {
   const isWarm = accent === '#5c3b2e' || accent === '#3c5749';
   const chairImg = getAsset(isWarm ? 'off_chair_warm' : 'off_chair_dark');
   if (chairImg) {
-    ctx.drawImage(chairImg, Math.round(cx - 8), Math.round(cy - 18), 16, 32);
+    const sw = chairImg.naturalWidth || chairImg.width || 32;
+    ctx.drawImage(
+      chairImg,
+      0, 0, sw, CHAIR_SPLIT_SRC_Y,
+      Math.round(cx - 8), Math.round(cy - CHAIR_OFFSET_Y), 16, CHAIR_SPLIT_DRAW_Y,
+    );
     return;
   }
   const fallback = getTintedAsset('chair_back', accent, 0.32);
   if (fallback) ctx.drawImage(fallback, Math.round(cx - 8), Math.round(cy - 8));
+}
+
+export function drawChairBack(ctx, cx, cy, accent = '#3b425c') {
+  const isWarm = accent === '#5c3b2e' || accent === '#3c5749';
+  const chairImg = getAsset(isWarm ? 'off_chair_warm' : 'off_chair_dark');
+  if (chairImg) {
+    const sw = chairImg.naturalWidth || chairImg.width || 32;
+    const sh = chairImg.naturalHeight || chairImg.height || 64;
+    ctx.drawImage(
+      chairImg,
+      0, CHAIR_SPLIT_SRC_Y, sw, sh - CHAIR_SPLIT_SRC_Y,
+      Math.round(cx - 8), Math.round(cy - CHAIR_OFFSET_Y + CHAIR_SPLIT_DRAW_Y), 16, 32 - CHAIR_SPLIT_DRAW_Y,
+    );
+  }
+}
+
+export function drawChair(ctx, cx, cy, accent = '#3b425c') {
+  drawChairTop(ctx, cx, cy, accent);
+  drawChairBack(ctx, cx, cy, accent);
+}
+
+// ============================================================================
+// WING 7: FEMME SOULE'S BAR ("REFLUX BAR" — DRUNKEN GODDESS REFLUX PLUGIN)
+// ============================================================================
+
+export function drawBarBackShelf(ctx, x, y, t) {
+  // 7x2 tile (112x32) illuminated mahogany liquor shelf + glowing pink neon "REFLUX" sign
+  px(ctx, x + 1, y - 8, 110, 34, '#1a0e1b');
+  px(ctx, x + 2, y - 7, 108, 32, '#2e1629');
+  px(ctx, x + 3, y - 6, 106, 30, '#221020');
+  // Neon pink top trim & sign glow
+  const glow = 0.72 + Math.sin(t * 3.8) * 0.22;
+  ctx.fillStyle = `rgba(255, 110, 199, ${glow.toFixed(2)})`;
+  ctx.fillRect(Math.round(x + 30), Math.round(y - 12), 52, 7);
+  px(ctx, x + 31, y - 11, 50, 5, '#2b0d24');
+  // Pixel neon tube bars ("REFLUX")
+  for (let i = 0; i < 6; i++) {
+    px(ctx, x + 35 + i * 7, y - 10, 5, 3, i % 2 === 0 ? '#ff6ec7' : '#ffcf86');
+  }
+  // Two horizontal wooden liquor shelves packed with glowing bottles
+  px(ctx, x + 4, y + 6, 104, 2, '#5c303e');
+  px(ctx, x + 4, y + 18, 104, 2, '#5c303e');
+  const bottleColors = ['#ff5cb8', '#ffcf70', '#70e8ff', '#ff7aa8', '#c780ff', '#ff944d', '#ff5cb8', '#64e38c'];
+  for (let row = 0; row < 2; row++) {
+    const sy = y + (row === 0 ? 0 : 12);
+    for (let i = 0; i < 16; i++) {
+      const bx = x + 6 + i * 6;
+      const col = bottleColors[(i + row * 3) % bottleColors.length];
+      px(ctx, bx, sy + 1, 3, 5, col);
+      px(ctx, bx + 1, sy - 1, 1, 2, '#efe6f5');
+      px(ctx, bx, sy + 2, 1, 2, 'rgba(255,255,255,0.45)');
+    }
+  }
+}
+
+export function drawBarCounter(ctx, x, y, t, hovered = false) {
+  // 7x2 tile (112x32) gothic mahogany bar counter with brass rail, Reflux bottles & warm lamps
+  if (hovered) {
+    px(ctx, x, y, 112, 32, 'rgba(255, 110, 199, 0.28)');
+  }
+  px(ctx, x + 2, y + 27, 108, 5, 'rgba(8, 4, 14, 0.48)');
+  // Mahogany counter body
+  px(ctx, x + 1, y + 4, 110, 25, OUT);
+  px(ctx, x + 2, y + 5, 108, 10, '#6a2e42'); // glossy plum-mahogany bar top
+  px(ctx, x + 2, y + 5, 108, 2, '#91465e');  // specular rim
+  px(ctx, x + 2, y + 15, 108, 13, '#3b1a29'); // front paneled wainscot
+  for (let p = 0; p < 5; p++) {
+    px(ctx, x + 5 + p * 21, y + 17, 17, 8, '#2b121f');
+    px(ctx, x + 6 + p * 21, y + 18, 15, 6, '#4a2134');
+  }
+  // Brass footrest rail along bottom
+  px(ctx, x + 4, y + 26, 104, 2, '#d9a441');
+  px(ctx, x + 4, y + 26, 104, 1, '#ffe08a');
+  // Glowing pink Reflux elixir bottles + cocktail glasses + silver shaker on counter top
+  const pulse = Math.sin(t * 4.5) > 0 ? '#ff9de0' : '#ff5cb8';
+  // Left warm bar lamp
+  px(ctx, x + 8, y + 1, 6, 4, '#ffcf70');
+  px(ctx, x + 10, y + 5, 2, 4, '#d9a441');
+  // Center signature glowing pink Reflux bottle & martini glasses
+  px(ctx, x + 46, y + 2, 4, 8, '#ff48b0');
+  px(ctx, x + 47, y + 0, 2, 2, '#fff0fa');
+  px(ctx, x + 47, y + 4, 2, 3, pulse);
+  px(ctx, x + 54, y + 5, 5, 4, '#c48cff');
+  px(ctx, x + 55, y + 6, 3, 2, '#ff7ac6');
+  px(ctx, x + 62, y + 5, 5, 4, '#70e8ff');
+  px(ctx, x + 63, y + 6, 3, 2, '#ffe08a');
+  // Silver cocktail shaker
+  px(ctx, x + 76, y + 3, 4, 7, '#cfd7e1');
+  px(ctx, x + 77, y + 2, 2, 1, '#ffffff');
+  // Right warm bar lamp
+  px(ctx, x + 98, y + 1, 6, 4, '#ffcf70');
+  px(ctx, x + 100, y + 5, 2, 4, '#d9a441');
+}
+
+export function drawBarStool(ctx, x, y) {
+  // 1x1 tile (16x16) velvet swivel bar stool with brass footrest
+  px(ctx, x + 3, y + 12, 10, 3, 'rgba(8, 4, 14, 0.42)');
+  px(ctx, x + 7, y + 8, 2, 6, '#8f98a6');
+  px(ctx, x + 4, y + 11, 8, 1, '#d9a441'); // brass foot ring
+  px(ctx, x + 4, y + 13, 8, 2, '#3d3647');
+  // Crimson velvet cushioned round seat
+  px(ctx, x + 3, y + 3, 10, 6, OUT);
+  px(ctx, x + 4, y + 4, 8, 4, '#b83268');
+  px(ctx, x + 5, y + 4, 6, 2, '#e3568d');
+}
+
+export function drawBarBooth(ctx, x, y) {
+  // 3x2 tile (48x32) plush tufted velvet VIP booth sofa
+  px(ctx, x + 2, y + 26, 44, 5, 'rgba(8, 4, 14, 0.42)');
+  px(ctx, x + 1, y + 4, 46, 24, OUT);
+  px(ctx, x + 2, y + 5, 44, 10, '#6e1d45'); // high velvet backrest
+  px(ctx, x + 3, y + 6, 42, 3, '#942c5e');  // backrest highlight
+  // Vertical velvet tufting channels
+  for (let i = 1; i < 4; i++) {
+    px(ctx, x + 2 + i * 11, y + 6, 1, 9, '#421029');
+  }
+  // Plush seat cushion + side armrests
+  px(ctx, x + 2, y + 15, 44, 11, '#8c2758');
+  px(ctx, x + 4, y + 16, 40, 7, '#a8346b');
+  px(ctx, x + 2, y + 12, 4, 14, '#591638');
+  px(ctx, x + 42, y + 12, 4, 14, '#591638');
+  // Gold stud accents
+  px(ctx, x + 3, y + 13, 2, 2, '#e6b85c');
+  px(ctx, x + 43, y + 13, 2, 2, '#e6b85c');
+}
+
+export function drawBarTable(ctx, x, y, t) {
+  // 3x1 tile (48x16) dark cocktail table with flickering candle & pink Reflux bottle
+  px(ctx, x + 2, y + 12, 44, 4, 'rgba(8, 4, 14, 0.4)');
+  px(ctx, x + 2, y + 2, 44, 11, OUT);
+  px(ctx, x + 3, y + 3, 42, 7, '#4a2335');
+  px(ctx, x + 3, y + 3, 42, 2, '#69344c');
+  px(ctx, x + 3, y + 10, 42, 2, '#29121e');
+  // Flickering tabletop candle
+  px(ctx, x + 22, y + 4, 4, 4, '#f5ebd6');
+  const flame = Math.sin(t * 9 + x) > 0 ? '#fff2a6' : '#ff9e42';
+  px(ctx, x + 23, y + 1, 2, 3, flame);
+  // Pink Reflux bottle & two glasses
+  px(ctx, x + 10, y + 1, 3, 6, '#ff5cb8');
+  px(ctx, x + 11, y + 0, 1, 1, '#ffe8f8');
+  px(ctx, x + 34, y + 4, 3, 3, '#ff85d4');
+  px(ctx, x + 39, y + 4, 3, 3, '#70e8ff');
+}
+
+export function drawBarJukebox(ctx, x, y, t, hovered = false) {
+  // 2x2 tile (32x32) retro neon jukebox
+  if (hovered) {
+    px(ctx, x, y, 32, 32, 'rgba(255, 184, 108, 0.30)');
+  }
+  px(ctx, x + 3, y + 27, 26, 5, 'rgba(8, 4, 14, 0.45)');
+  px(ctx, x + 4, y + 2, 24, 27, OUT);
+  px(ctx, x + 6, y + 1, 20, 2, OUT);
+  // Glowing neon arch tubing
+  const neonCols = ['#ff5cb8', '#ffcf70', '#5ce1e6', '#c780ff'];
+  const c1 = neonCols[Math.floor(t * 2.5) % neonCols.length];
+  const c2 = neonCols[(Math.floor(t * 2.5) + 2) % neonCols.length];
+  px(ctx, x + 5, y + 3, 22, 24, '#3d1f2e');
+  px(ctx, x + 6, y + 2, 20, 3, c1);
+  px(ctx, x + 5, y + 4, 2, 20, c1);
+  px(ctx, x + 25, y + 4, 2, 20, c2);
+  // Turntable window & gold speaker grille
+  px(ctx, x + 9, y + 6, 14, 8, '#1b1124');
+  px(ctx, x + 11, y + 7, 10, 6, '#ffdf9e');
+  px(ctx, x + 14, y + 8, 4, 4, '#241a2e');
+  px(ctx, x + 9, y + 16, 14, 10, '#b88332');
+  for (let i = 0; i < 4; i++) {
+    px(ctx, x + 10, y + 17 + i * 2, 12, 1, '#4a2b14');
+  }
+}
+
+export function drawBarBarrel(ctx, x, y) {
+  // 1x2 tile (16x32) oak wine barrel + crate of glowing pink bottles
+  px(ctx, x + 2, y + 27, 12, 4, 'rgba(8, 4, 14, 0.42)');
+  px(ctx, x + 2, y + 10, 12, 18, OUT);
+  px(ctx, x + 3, y + 11, 10, 16, '#75462b');
+  px(ctx, x + 4, y + 11, 8, 16, '#8f5838');
+  px(ctx, x + 3, y + 14, 10, 2, '#c79b42'); // brass barrel hoops
+  px(ctx, x + 3, y + 22, 10, 2, '#c79b42');
+  // Two pink Reflux bottles perched on top of the barrel
+  px(ctx, x + 4, y + 4, 3, 6, '#ff48b0');
+  px(ctx, x + 5, y + 3, 1, 1, '#fff0fa');
+  px(ctx, x + 9, y + 5, 3, 5, '#ff85d4');
+  px(ctx, x + 10, y + 4, 1, 1, '#fff0fa');
 }
 
 // ============================================================================
@@ -517,29 +779,43 @@ export function drawChair(ctx, cx, cy, accent = '#3b425c') {
 export function drawLabWhiteboard(ctx, x, y, t, worldline = 'sg') {
   const isZero = worldline === 'sg0';
   const wb = getAsset(isZero ? 'lab_whiteboard_sg0' : 'lab_whiteboard_sg');
-  const pin = getAsset('lab_pinboard');
-  const tools = getAsset('lab_tools_wall');
+  // Faithful livingroom.png wall above green sofa: round wall clock + space calendar + whiteboard
+  // 1. Round vintage wall clock (top-left above sofa)
+  px(ctx, x + 3, y + 1, 9, 9, '#2b2220');
+  px(ctx, x + 4, y + 2, 7, 7, '#d9d3c3');
+  px(ctx, x + 7, y + 3, 1, 3, '#2b2220');
+  px(ctx, x + 7, y + 5, 3, 1, '#b84238');
+  // 2. Small planet wall calendar right below the clock
+  px(ctx, x + 2, y + 12, 11, 13, '#2b2220');
+  px(ctx, x + 3, y + 13, 9, 5, '#2b4a6e');
+  px(ctx, x + 6, y + 14, 3, 3, '#e3b25a');
+  px(ctx, x + 3, y + 18, 9, 6, '#e7e2d4');
+  px(ctx, x + 4, y + 20, 7, 1, '#999284');
+  px(ctx, x + 4, y + 22, 5, 1, '#999284');
+  // 3. Worldline divergence whiteboard (right side over green sofa)
   if (wb) {
-    ctx.drawImage(wb, Math.round(x + 2), Math.round(y - 1), 32, 32);
-  }
-  if (pin) {
-    ctx.drawImage(pin, Math.round(x + 36), Math.round(y + 2), 16, 24);
-  }
-  if (tools) {
-    ctx.drawImage(tools, Math.round(x + 54), Math.round(y + 1), 28, 28);
+    ctx.drawImage(wb, Math.round(x + 15), Math.round(y + 1), 31, 26);
   }
 }
 
 export function drawLabSofa(ctx, x, y) {
-  // Real open-source tufted warm orange-terracotta Future Gadget Lab sofa!
-  const sofaImg = getTintedAsset('lab_sofa', '#d95b26', 0.28) || getAsset('lab_sofa');
+  // Real open-source tufted Future Gadget Lab sofa - iconic olive lab green + Upa plushie + round blue cushion
+  const sofaImg = getTintedAsset('lab_sofa', '#3f7d4a', 0.46) || getAsset('lab_sofa');
   if (sofaImg) {
     px(ctx, x + 2, y + 26, 44, 5, 'rgba(10,8,16,0.34)');
     ctx.drawImage(sofaImg, Math.round(x + 2), Math.round(y), 44, 32);
-    return;
+  } else {
+    const fallback = getTintedAsset('sofa_front', '#3f7d4a', 0.5);
+    if (fallback) ctx.drawImage(fallback, Math.round(x), Math.round(y));
   }
-  const fallback = getTintedAsset('sofa_front', '#d95b26', 0.35);
-  if (fallback) ctx.drawImage(fallback, Math.round(x), Math.round(y));
+  // Tiny Upa cushion on left seat + round sky-blue pillow on right (livingroom.png detail)
+  px(ctx, x + 9, y + 12, 7, 6, '#231a1c');
+  px(ctx, x + 10, y + 13, 5, 4, '#e7ece8');
+  px(ctx, x + 11, y + 14, 1, 1, '#231a1c');
+  px(ctx, x + 13, y + 14, 1, 1, '#231a1c');
+  px(ctx, x + 28, y + 13, 8, 5, '#231a1c');
+  px(ctx, x + 29, y + 14, 6, 3, '#6da8ba');
+  px(ctx, x + 30, y + 14, 4, 1, '#93ccd9');
 }
 
 export function drawLabCoffeeTable(ctx, x, y, t, worldline = 'sg', hovered = false) {
@@ -550,19 +826,19 @@ export function drawLabCoffeeTable(ctx, x, y, t, worldline = 'sg', hovered = fal
   const tbl = getAsset('lab_coffee_table');
   const drinks = getAsset('lab_drinks');
   if (tbl) {
-    ctx.drawImage(tbl, Math.round(x), Math.round(y - 7), 48, 26);
+    ctx.drawImage(tbl, Math.round(x), Math.round(y + 3), 48, 22);
   }
   // Tiny crisp animated Nixie Tube Divergence Meter resting on the wooden coffee table!
-  px(ctx, x + 7, y + 1, 16, 5, OUT);
-  px(ctx, x + 8, y + 2, 14, 3, '#1a1514');
+  px(ctx, x + 7, y + 6, 16, 5, OUT);
+  px(ctx, x + 8, y + 7, 14, 3, '#1a1514');
   const flicker = Math.sin(t * 7.5) > -0.85;
   for (let i = 0; i < 6; i++) {
-    px(ctx, x + 9 + i * 2, y + 2, 1, 3, isZero
+    px(ctx, x + 9 + i * 2, y + 7, 1, 3, isZero
       ? (flicker ? '#ff4f42' : '#a82222')
       : (flicker ? '#ff9436' : '#c95c16'));
   }
   if (drinks) {
-    ctx.drawImage(drinks, Math.round(x + 27), Math.round(y - 5), 14, 14);
+    ctx.drawImage(drinks, Math.round(x + 29), Math.round(y + 2), 14, 14);
   }
 }
 
@@ -653,13 +929,136 @@ export function drawDaruDesk(ctx, x, y, screenMode, t) {
 
 export function drawLabShelf(ctx, x, y, t) {
   const shelf = getAsset('lab_shelf');
-  const boxes = getAsset('lab_boxes');
   if (shelf) {
+    // Two metal industrial shelving units in the Development Room packed with Future Gadgets (#1-#8)
     ctx.drawImage(shelf, Math.round(x), Math.round(y), 32, 32);
+    ctx.drawImage(shelf, Math.round(x + 32), Math.round(y), 32, 32);
   }
+  // Iconic large dark spiky orb gadget (Future Gadget #5/#6 prop visible on upper-right rack in lab.jpg)
+  px(ctx, x + 46, y + 2, 11, 10, '#18181f');
+  px(ctx, x + 47, y + 3, 9, 8, '#2d313b');
+  px(ctx, x + 48, y + 4, 3, 3, '#4c5261');
+  px(ctx, x + 52, y + 6, 3, 2, '#414755');
+  // Small glowing oscilloscope / meter indicator on lower-right rack
+  const led = Math.sin(t * 3.5) > 0 ? '#64e38c' : '#ffbd59';
+  px(ctx, x + 36, y + 18, 7, 5, '#1d2228');
+  px(ctx, x + 37, y + 19, 3, 3, '#2d4b4a');
+  px(ctx, x + 41, y + 20, 1, 1, led);
+}
+
+export function drawLabBoxes(ctx, x, y) {
+  const boxes = getAsset('lab_boxes');
   if (boxes) {
-    ctx.drawImage(boxes, Math.round(x - 10), Math.round(y + 14), 16, 16);
+    // Crop the cardboard stack out of the box sheet so it stands tall instead of flattening
+    ctx.drawImage(boxes, 0, 0, 32, 48, Math.round(x), Math.round(y - 8), 16, 24);
+    return;
   }
+  // Fallback: stacked cardboard boxes
+  px(ctx, x + 1, y + 8, 14, 7, '#a9814f');
+  px(ctx, x + 1, y + 8, 14, 2, '#c09a63');
+  px(ctx, x + 3, y + 2, 10, 7, '#97724a');
+  px(ctx, x + 3, y + 2, 10, 2, '#b38b5c');
+  px(ctx, x + 7, y + 2, 2, 13, '#7a5a38');
+}
+
+export function drawLabWallFan(ctx, x, y, t) {
+  // Wall-mounted ventilation fan (LimeZu interior sheet), blades shimmering softly
+  const fan = getAsset('lab_wall_fan');
+  if (fan) {
+    ctx.drawImage(fan, Math.round(x), Math.round(y - 12), 16, 16);
+    const a = 0.10 + Math.sin(t * 3.4) * 0.06;
+    ctx.fillStyle = `rgba(180, 220, 255, ${a.toFixed(2)})`;
+    ctx.fillRect(Math.round(x + 4), Math.round(y - 9), 8, 8);
+  }
+}
+
+export function drawLabCupboard(ctx, x, y) {
+  // Tall 2-door glass-front supply locker in Development Room far-left corner (lab.jpg)
+  const cab = getTintedAsset('lab_cupboard', '#56645f', 0.55) || getAsset('lab_cupboard');
+  if (cab) {
+    px(ctx, x + 1, y + 15, 14, 2, 'rgba(12,10,18,0.34)');
+    ctx.drawImage(cab, Math.round(x + 1), Math.round(y - 10), 14, 25);
+    // Dark metal frame + glass upper panes + pinned lab memo note (lab.jpg detail)
+    px(ctx, x + 1, y - 10, 14, 1, '#20242b');
+    px(ctx, x + 1, y + 14, 14, 1, '#20242b');
+    px(ctx, x + 7, y - 9, 1, 23, '#262d2c');
+    px(ctx, x + 3, y - 7, 3, 9, '#758a8c');
+    px(ctx, x + 9, y - 7, 4, 9, '#697e80');
+    px(ctx, x + 3, y - 4, 3, 4, '#e6e0cc');
+    px(ctx, x + 5, y + 5, 1, 3, '#171b21');
+    px(ctx, x + 9, y + 5, 1, 3, '#171b21');
+  }
+}
+
+export function drawLabSteelDoor(ctx, x, y) {
+  // Heavy steel entry door "001" with breaker/intercom box above it (livingroom.png right)
+  const door = getTintedAsset('lab_steel_door', '#5b6672', 0.45) || getAsset('lab_steel_door');
+  // Electrical breaker box & intercom mounted above the door lintel
+  px(ctx, x + 6, y - 6, 18, 6, '#2a2e33');
+  px(ctx, x + 7, y - 5, 16, 4, '#c7ccd1');
+  px(ctx, x + 9, y - 4, 4, 2, '#5a636e');
+  px(ctx, x + 15, y - 4, 6, 2, '#8b959e');
+  if (door) {
+    ctx.drawImage(door, Math.round(x + 2), Math.round(y + 1), 14, 31);
+    ctx.drawImage(door, Math.round(x + 16), Math.round(y + 1), 14, 31);
+    // Riveted steel frame + Room 001 nameplate + door latch
+    px(ctx, x + 2, y + 1, 28, 2, '#3a4148');
+    px(ctx, x + 12, y + 8, 8, 5, '#20242c');
+    px(ctx, x + 13, y + 9, 6, 3, '#0d0f12');
+    px(ctx, x + 5, y + 17, 2, 3, '#cfd7e1');
+  }
+}
+
+export function drawLabKitchenette(ctx, x, y, t) {
+  // Compact 2-tile (32px) kitchenette alcove: white upper cabinet, sink, tap, kettle & trash bin (livingroom.png far right)
+  const counter = getAsset('lab_counter');
+  if (counter) {
+    ctx.drawImage(counter, Math.round(x), Math.round(y + 16), 32, 16);
+  } else {
+    px(ctx, x, y + 16, 32, 16, '#cfd5d4');
+  }
+  // White hanging upper cupboards over the sink
+  const cab = getAsset('lab_cupboard');
+  if (cab) {
+    ctx.drawImage(cab, Math.round(x + 2), Math.round(y - 2), 13, 18);
+    ctx.drawImage(cab, Math.round(x + 17), Math.round(y - 2), 13, 18);
+  }
+  // Stainless sink basin recessed into the counter + tap
+  px(ctx, x + 9, y + 17, 14, 8, '#aeb7c2');
+  px(ctx, x + 10, y + 18, 12, 6, '#5b6570');
+  px(ctx, x + 11, y + 19, 10, 4, '#39424c');
+  px(ctx, x + 15, y + 12, 2, 7, '#cfd7e1');
+  px(ctx, x + 16, y + 12, 3, 2, '#cfd7e1');
+  // Small kettle on right & grey pedal bin on left edge (livingroom.png detail)
+  px(ctx, x + 24, y + 13, 6, 5, '#d5dae2');
+  px(ctx, x + 25, y + 12, 4, 1, '#eef1f5');
+  px(ctx, x + 1, y + 20, 6, 11, '#2a2e33');
+  px(ctx, x + 2, y + 21, 4, 9, '#8b969e');
+  px(ctx, x + 2, y + 20, 4, 2, '#b3bdc4');
+}
+
+export function drawLabBathCurtain(ctx, x, y, t) {
+  // Pink-purple bathroom curtain hanging on the right wall, gently swaying
+  const cur = getTintedAsset('lab_bath_curtain', '#d489b8', 0.42) || getAsset('lab_bath_curtain');
+  const sway = Math.sin(t * 1.4) > 0 ? 1 : 0;
+  // Curtain rail bolted to the right-hand partition wall
+  px(ctx, x + 1, y - 3, 15, 1, '#6e5a68');
+  px(ctx, x + 15, y - 4, 2, 2, '#4a3d46');
+  if (cur) {
+    ctx.drawImage(cur, Math.round(x + 1 + sway), Math.round(y), 18, 42);
+  }
+}
+
+export function drawLabVacuum(ctx, x, y, t) {
+  // Strange vacuum bot idling in the corner (cleaning trolley sprite)
+  const vac = getAsset('lab_cleaning_trolley');
+  px(ctx, x + 2, y + 8, 13, 4, 'rgba(10,8,16,0.34)');
+  if (vac) {
+    ctx.drawImage(vac, Math.round(x + 1), Math.round(y - 6), 15, 34);
+  }
+  const blink = Math.floor(t * 2) % 7 === 0;
+  px(ctx, x + 5, y + 5, 2, blink ? 1 : 2, '#1a1514');
+  px(ctx, x + 10, y + 5, 2, blink ? 1 : 2, '#1a1514');
 }
 
 // ============================================================================
@@ -951,6 +1350,7 @@ export function drawSofa(ctx, x, y) {
 
 export function drawArcade(ctx, x, y, t, style = 'blaster', hovered = false) {
   const tintMap = {
+    pokemon: { hover: '#ff6b6b', tint: '#d93848', alpha: 0.28 },
     blaster: { hover: '#5ce1e6', tint: '#5c42b8', alpha: 0.24 },
     snake:   { hover: '#64e38c', tint: '#289c64', alpha: 0.26 },
   };
@@ -966,7 +1366,9 @@ export function drawArcade(ctx, x, y, t, style = 'blaster', hovered = false) {
     const pulse = 0.25 + Math.sin(t * 5 + x) * 0.14;
     ctx.fillStyle = style === 'snake'
       ? `rgba(100, 227, 140, ${pulse.toFixed(2)})`
-      : `rgba(92, 225, 230, ${pulse.toFixed(2)})`;
+      : style === 'pokemon'
+        ? `rgba(255, 107, 107, ${pulse.toFixed(2)})`
+        : `rgba(92, 225, 230, ${pulse.toFixed(2)})`;
     ctx.fillRect(Math.round(x + 9), Math.round(y + 9), 14, 7);
   }
 }
@@ -1120,6 +1522,48 @@ export function drawAgyMatEmblem(ctx, cx, cy) {
   px(ctx, x - 4, y, 8, 1, '#4f8cff');
   px(ctx, x - 2, y - 1, 4, 3, '#5ce1e6');
   px(ctx, x - 1, y, 2, 1, '#d9faff');
+}
+
+// ============================================================================
+// OPENCODE HQ LOGO EMBLEM & WELCOME MAT ICON
+// ============================================================================
+
+export function drawOpencodeLogoPlaque(ctx, x, y, t) {
+  // 22x20 violet-framed pixel-art OpenCode terminal emblem
+  px(ctx, x, y, 22, 20, OUT);
+  px(ctx, x + 1, y + 1, 20, 18, '#a78bfa');
+  px(ctx, x + 1, y + 1, 20, 2, '#e9ddff');
+  px(ctx, x + 2, y + 2, 18, 16, '#171226');
+  px(ctx, x + 2, y + 2, 18, 1, '#332a52');
+
+  const blink = Math.floor(t * 1.8) % 2 === 0;
+  if (blink) {
+    px(ctx, x + 4, y + 5, 1, 1, '#cdb8ff');
+    px(ctx, x + 17, y + 4, 1, 1, '#8f74ff');
+  }
+
+  // Terminal window with violet title bar
+  px(ctx, x + 5, y + 5, 12, 10, '#0a0714');
+  px(ctx, x + 5, y + 5, 12, 2, '#a78bfa');
+  px(ctx, x + 6, y + 5, 1, 2, '#e9ddff');
+  px(ctx, x + 8, y + 5, 1, 2, '#e9ddff');
+
+  // Prompt chevron + underscore
+  px(ctx, x + 7, y + 9, 1, 1, '#d8c7ff');
+  px(ctx, x + 8, y + 10, 1, 1, '#d8c7ff');
+  px(ctx, x + 7, y + 11, 1, 1, '#d8c7ff');
+  px(ctx, x + 10, y + 11, 4, 1, '#b79bff');
+  if (blink) px(ctx, x + 10, y + 12, 2, 1, '#7c5cf0');
+}
+
+export function drawOpencodeMatEmblem(ctx, cx, cy) {
+  // Woven violet terminal prompt emblem on the Entrance Foyer welcome mat
+  const x = Math.round(cx);
+  const y = Math.round(cy);
+  px(ctx, x - 3, y - 1, 1, 1, '#cdb8ff');
+  px(ctx, x - 2, y, 1, 1, '#cdb8ff');
+  px(ctx, x - 3, y + 1, 1, 1, '#cdb8ff');
+  px(ctx, x, y + 1, 4, 1, '#a78bfa');
 }
 
 // ============================================================================

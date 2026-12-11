@@ -148,6 +148,9 @@ const MIME_TYPES = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
 };
 
 const TOOL_STATUS_MAP = {
@@ -1230,12 +1233,32 @@ const server = http.createServer(async (req, res) => {
     const headers = {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': 'no-cache',
+      'Accept-Ranges': 'bytes',
       ...SECURITY_HEADERS,
       ...(isEmbeddedGame ? { 'X-Frame-Options': 'SAMEORIGIN' } : {}),
     };
     if (url.pathname === '/' || url.pathname === '/index.html') {
       headers['Set-Cookie'] = `${TERM_COOKIE_NAME}=${TERM_TOKEN}; HttpOnly; SameSite=Strict; Path=/`;
     }
+    const rangeHeader = req.headers.range;
+    if (rangeHeader && content.length > 0) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(String(rangeHeader).trim());
+      if (m) {
+        const start = m[1] ? parseInt(m[1], 10) : Math.max(0, content.length - parseInt(m[2] || '0', 10));
+        const end = m[2] ? Math.min(content.length - 1, parseInt(m[2], 10)) : content.length - 1;
+        if (!Number.isNaN(start) && !Number.isNaN(end) && start <= end && start < content.length) {
+          const chunk = content.subarray(start, end + 1);
+          res.writeHead(206, {
+            ...headers,
+            'Content-Range': `bytes ${start}-${end}/${content.length}`,
+            'Content-Length': chunk.length,
+          });
+          res.end(chunk);
+          return;
+        }
+      }
+    }
+    headers['Content-Length'] = content.length;
     res.writeHead(200, headers);
     res.end(content);
   });

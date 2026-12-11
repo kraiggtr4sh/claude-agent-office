@@ -31,7 +31,7 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
   if (!btnToggle || !drawer || !outputEl || !formEl || !inputEl) return null;
 
   let mode = 'cli'; // 'cli' | 'shell'
-  let provider = initialProvider === 'claude' ? 'claude' : 'agy';
+  let provider = ['claude', 'opencode'].includes(initialProvider) ? initialProvider : 'agy';
   let isOpen = false;
 
   // Shell state
@@ -42,11 +42,12 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
   let shellConnecting = false;
   const shellBacklog = [];
 
-  // Built-in CLI state (per provider: agy / claude)
+  // Built-in CLI state (per provider: agy / claude / opencode)
   let cliSource = null;
   const cliState = {
     agy: { cwd: '', conversationId: null, running: false, binaryAvailable: true, events: [] },
     claude: { cwd: '', conversationId: null, running: false, binaryAvailable: true, events: [] },
+    opencode: { cwd: '', conversationId: null, running: false, binaryAvailable: true, events: [] },
   };
   const liveMsgNodes = new Map(); // `${provider}:${msgId}` -> DOM element
   let busyNode = null;
@@ -77,8 +78,14 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
     if (tabCli) tabCli.classList.toggle('active', isCli);
     if (tabShell) tabShell.classList.toggle('active', !isCli);
 
-    if (cliIcon) cliIcon.src = provider === 'agy' ? '/favicon-agy.svg' : '/favicon.svg';
-    if (cliLabel) cliLabel.textContent = provider === 'agy' ? 'AGY CLI' : 'CLAUDE CLI';
+    if (cliIcon) {
+      cliIcon.src =
+        provider === 'agy' ? '/favicon-agy.svg' : provider === 'opencode' ? '/favicon-opencode.svg' : '/favicon.svg';
+    }
+    if (cliLabel) {
+      cliLabel.textContent =
+        provider === 'agy' ? 'AGY CLI' : provider === 'opencode' ? 'OPENCODE CLI' : 'CLAUDE CLI';
+    }
 
     const st = cliState[provider];
     if (btnNew) btnNew.hidden = !isCli;
@@ -200,7 +207,7 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
     cliSource.addEventListener('init', (ev) => {
       try {
         const data = JSON.parse(ev.data);
-        for (const key of ['agy', 'claude']) {
+        for (const key of ['agy', 'claude', 'opencode']) {
           if (data[key]) {
             cliState[key] = {
               cwd: data[key].cwd || '',
@@ -404,7 +411,7 @@ export function initStudioTerminal({ initialProvider = 'agy', onLayoutChange } =
   }
 
   function setProvider(nextProv) {
-    provider = nextProv === 'claude' ? 'claude' : 'agy';
+    provider = ['claude', 'opencode'].includes(nextProv) ? nextProv : 'agy';
     if (isOpen && mode === 'cli') {
       renderActiveOutput();
     } else {

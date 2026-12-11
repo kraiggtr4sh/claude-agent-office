@@ -1,6 +1,6 @@
 // C:/Users/lamng/claude-agent-office/src/hooks.rs
 // Rust / src/hooks.rs / rustc 1.98+ / 64-bit / cross-platform
-// Ultra-fast native hook emitters (emit, agy-emit), auto-launcher, and Antigravity App launcher.
+// Ultra-fast native hook emitters (emit, agy-emit, opencode-emit), auto-launcher, and Antigravity App launcher.
 
 use crate::util::{
     home_dir, hook_port, http_get_json_sync, http_post_json_sync, mtime_ms, now_ms, resolve_app_dir,
@@ -91,6 +91,34 @@ pub fn run_agy_emit(event_arg: Option<&str>) {
         .unwrap_or_else(|| "Unknown".to_string());
 
     payload.insert("hookEvent".to_string(), Value::String(event_name));
+    payload.insert("receivedAt".to_string(), Value::from(now_ms()));
+
+    let _ = http_post_json_sync(port, "/api/hook", &Value::Object(payload), 400);
+
+    let mut out = io::stdout().lock();
+    let _ = out.write_all(b"{}");
+    let _ = out.flush();
+}
+
+/// OpenCode plugin emitter. Always writes `{}` to stdout and returns cleanly.
+pub fn run_opencode_emit(event_arg: Option<&str>) {
+    let port = hook_port();
+    let raw = read_stdin_with_timeout(1500);
+    let mut payload = parse_json_object(&raw);
+
+    let event_name = event_arg
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            payload
+                .get("hookEvent")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    payload.insert("hookEvent".to_string(), Value::String(event_name));
+    payload.insert("provider".to_string(), Value::String("opencode".to_string()));
     payload.insert("receivedAt".to_string(), Value::from(now_ms()));
 
     let _ = http_post_json_sync(port, "/api/hook", &Value::Object(payload), 400);

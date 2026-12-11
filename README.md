@@ -12,6 +12,10 @@ Powered by a **native Rust backend** (`tokio` + `axum`, single compiled executab
 | :---: | :---: |
 | ![AGY Mode Sunset Huddle](docs/screenshots/office-agy-sunset.png) | ![Interactive Pixel Aquarium](docs/screenshots/aquarium.png) |
 
+| Cafe Lounge · Retro Game Arcade (*Pokémon Claude Red*) |
+| :---: |
+| ![Retro Game Arcade — Pokémon Claude Red](docs/screenshots/retro-arcade.png) |
+
 ## Features
 
 - **Native Rust Server & Instant Hooks (`agent-office`)**: Single compiled binary handles HTTP/SSE serving, transcript watching, 24h model token tracking, Studio Console streaming, hook emission (`emit` / `agy-emit`), and detached auto-launch with zero Node runtime overhead.
@@ -167,6 +171,6 @@ function agyapp {
 ## Project Structure
 
 - `Cargo.toml` & `src/` — Native Rust backend and CLI (`main.rs`, `server.rs`, `state.rs`, `watcher.rs`, `watcher_agy.rs`, `usage_tracker.rs`, `agy_adapter.rs`, `aquarium.rs`, `cli_runner.rs`, `terminal.rs`, `hooks.rs`, `setup.rs`, `util.rs`, and Windows GUI launcher `src/bin/agent_office_app.rs`)
-- `public/` — 2D pixel office canvas renderer, A\* map, social interaction director, group chat, interactive aquarium, retro game arcade (Star Blaster & Neon Snake), Studio Console UI, and pixel-art assets
+- `public/` — 2D pixel office canvas renderer, A\* map, social interaction director, group chat, interactive aquarium, retro game arcade (including embedded Pokémon Claude Red), Studio Console UI, and pixel-art assets
 - `setup.bat` / `setup.sh` — 1-click build & hook installers
 - `start-office.bat` — Quick Windows zero-flash launcher

@@ -2,11 +2,29 @@
 // Assets sourced from pablodelucca/pixel-agents (MIT License)
 
 const ASSET_MANIFEST = {
-  // Makise Kurisu, Okabe Rintaro (SG & SG0 Black Suit) & Chubby Daru custom 256x96 @ 32x32 chibi sheets
-  char_kurisu: './assets/characters/kurisu_sheet.png?v=13',
-  char_okabe: './assets/characters/okabe_sheet.png?v=3',
-  char_okabe_zero: './assets/characters/okabe_zero_sheet.png?v=3',
-  char_daru: './assets/characters/daru_sheet.png?v=3',
+  // In-lab Steins;Gate Lab Members (512x192 3-direction x 8-frame sheets)
+  char_kurisu: './assets/characters/kurisu_sheet.png?v=21',
+  char_okabe: './assets/characters/okabe_sheet.png?v=21',
+  char_okabe_zero: './assets/characters/okabe_zero_sheet.png?v=21',
+  char_daru: './assets/characters/daru_sheet.png?v=21',
+  char_mayuri: './assets/characters/mayuri_sheet.png?v=21',
+  char_suzuha: './assets/characters/suzuha_sheet.png?v=21',
+  char_faris: './assets/characters/faris_sheet.png?v=21',
+  char_luka: './assets/characters/luka_sheet.png?v=21',
+  // Drunken Goddess Reflux — Femme Soule normal & drunk 512x192 sheets
+  char_femme: './assets/characters/femme_sheet.png?v=2',
+  char_femme_drunk: './assets/characters/femme_drunk_sheet.png?v=2',
+  // Official Steins;Gate / Steins;Gate 0 Visual Novel (huke) cutscene sprites & CGs
+  vn_okabe_white: './assets/cutscenes/vn/okabe_vn_white.png?v=1',
+  vn_okabe_sg0: './assets/cutscenes/vn/okabe_vn_sg0.png?v=1',
+  vn_okabe_kyouma: './assets/cutscenes/vn/okabe_vn_kyouma.png?v=1',
+  vn_okabe_reawake: './assets/cutscenes/vn/okabe_vn_reawake.png?v=1',
+  vn_kurisu_idle: './assets/cutscenes/vn/kurisu_sg_idle.png?v=1',
+  vn_kurisu_talk: './assets/cutscenes/vn/kurisu_sg_talk.png?v=1',
+  vn_kurisu_shout: './assets/cutscenes/vn/kurisu_sg_shout.png?v=1',
+  vn_kurisu_blush: './assets/cutscenes/vn/kurisu_sg_blush.png?v=1',
+  vn_kurisu_smile: './assets/cutscenes/vn/kurisu_sg_smile.png?v=1',
+  vn_kurisu_kyouma: './assets/cutscenes/vn/kurisu_vn_kyouma.png?v=1',
 
   // 6 Animated 128x96 character sheets (3 directions x 8 frames @ 16x32)
   char_0: './assets/characters/char_0.png',
@@ -88,6 +106,12 @@ const ASSET_MANIFEST = {
   lab_tools_wall: './assets/lab/lab_tools_wall.png',
   lab_drinks: './assets/lab/lab_drinks.png',
   lab_ibn5100: './assets/lab/lab_ibn5100.png',
+  lab_cupboard: './assets/lab/lab_cupboard.png',
+  lab_wall_fan: './assets/lab/lab_wall_fan.png',
+  lab_steel_door: './assets/lab/lab_steel_door.png',
+  lab_counter: './assets/lab/lab_counter.png',
+  lab_bath_curtain: './assets/lab/lab_bath_curtain.png',
+  lab_cleaning_trolley: './assets/lab/lab_cleaning_trolley.png',
 
   // Open-source 2D pixel art office furniture, rugs, arcades & racks across all 6 wings (SkyOffice MIT / LimeZu)
   off_bookshelf: './assets/office/off_bookshelf.png',

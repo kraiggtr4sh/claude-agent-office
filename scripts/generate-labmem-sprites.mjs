@@ -137,17 +137,20 @@ const OKABE_PAL = {
   's': [0xe8, 0xb5, 0x8b, 255], // skin shadow
   'E': [0x78, 0x47, 0x28, 255], // warm brown iris
   'e': [0xb0, 0x72, 0x42, 255], // eye glint
-  'W': [0xf8, 0xfa, 0xfd, 255], // crisp white lab coat
-  'w': [0xd6, 0xdf, 0xeb, 255], // lab coat mid shadow
-  'd': [0xae, 0xbb, 0xcc, 255], // lab coat deep fold/hem
-  'T': [0xbd, 0xc7, 0xd4, 255], // inner cool-grey tee
-  't': [0x93, 0xa0, 0xb0, 255], // inner tee shadow
+  'W': [0xfc, 0xfd, 0xff, 255], // crisp white lab coat highlight
+  'w': [0xc8, 0xd4, 0xe8, 255], // cool slate-blue lab coat mid shadow
+  'd': [0x8c, 0x9d, 0xba, 255], // deep lab coat shadow fold
+  'T': [0x6e, 0x76, 0x87, 255], // recessed dark charcoal tee (separates coat from body!)
+  't': [0x45, 0x4b, 0x59, 255], // deep cast shadow on tee under lapels
   'P': [0x6e, 0x73, 0x56, 255], // olive-tan trousers
   'p': [0x4d, 0x52, 0x3b, 255], // trousers shade
   'B': [0x4a, 0x34, 0x27, 255], // brown loafers
   'b': [0x2c, 0x1d, 0x15, 255], // loafer shade
   'F': [0x38, 0x42, 0x54, 255], // flip phone shell
   'f': [0x68, 0xd8, 0xff, 255], // glowing phone screen
+  'C': [0xb8, 0x14, 0x26, 255], // Dr Pepper crimson can ("An Intellectual Drink"!)
+  'c': [0xff, 0xf5, 0xf7, 255], // Dr Pepper crisp white logo band
+  'L': [0xd8, 0xe2, 0xf0, 255], // silver aluminum can rim
 };
 
 const OKABE_FRONT = parseGrid([
@@ -225,15 +228,16 @@ function makeOkabeFrontSeated(mode) {
 
 function makeOkabeFrontCall(alt) {
   const g = shiftGrid(OKABE_FRONT, 0, 0);
-  // Dramatic Hououin Kyouma flip-phone call pose (right hand raised to ear!)
-  const dy = alt ? 1 : 0;
-  drawStr(g, 18, 12 + dy, 'KFK');
-  drawStr(g, 18, 13 + dy, 'KfK');
-  drawStr(g, 18, 14 + dy, 'KSK');
-  drawStr(g, 18, 15 + dy, 'KWK');
-  drawStr(g, 18, 16 + dy, 'KwK');
-  // Subtle glow pixel when talking
-  if (alt) setPx(g, 21, 12, 'f');
+  // Iconic "An Intellectual Drink" — Okabe holding a cold crimson Dr Pepper can!
+  const dy = alt ? -1 : 0;
+  drawStr(g, 19, 14 + dy, 'KLK');
+  drawStr(g, 19, 15 + dy, 'KCK');
+  drawStr(g, 19, 16 + dy, 'KcK');
+  drawStr(g, 19, 17 + dy, 'KCK');
+  drawStr(g, 19, 18 + dy, 'KSK');
+  drawStr(g, 18, 19 + dy, 'KWK');
+  // Subtle fizz sparkle above the Dr Pepper can!
+  if (alt) setPx(g, 20, 12, 'c');
   return g;
 }
 
@@ -375,11 +379,14 @@ function makeOkabeSideSeated(mode) {
 
 function makeOkabeSideCall(alt) {
   const g = shiftGrid(OKABE_SIDE, 0, 0);
-  const dy = alt ? 1 : 0;
-  drawStr(g, 17, 13 + dy, 'KFK');
-  drawStr(g, 17, 14 + dy, 'KfK');
-  drawStr(g, 16, 15 + dy, 'KSK');
-  drawStr(g, 15, 16 + dy, 'KWK');
+  // Holding up his cold crimson Dr Pepper can in side profile!
+  const dy = alt ? -1 : 0;
+  drawStr(g, 17, 14 + dy, 'KLK');
+  drawStr(g, 17, 15 + dy, 'KCK');
+  drawStr(g, 17, 16 + dy, 'KcK');
+  drawStr(g, 17, 17 + dy, 'KCK');
+  drawStr(g, 16, 18 + dy, 'KSK');
+  drawStr(g, 15, 19 + dy, 'KWK');
   return g;
 }
 

@@ -93,16 +93,28 @@ const LAB_ZERO_HUDDLE_DIALOGUES = [
 ];
 
 const LAB_CHAT_PAIRS = [
-  { a: { x: 2, y: 4, facing: 'right', seated: true },  b: { x: 3, y: 4, facing: 'left', seated: true },  kind: 'chat' },
-  { a: { x: 6, y: 6, facing: 'right', seated: false }, b: { x: 7, y: 6, facing: 'left', seated: false }, kind: 'sync' },
-  { a: { x: 6, y: 3, facing: 'right', seated: false }, b: { x: 8, y: 3, facing: 'left', seated: false }, kind: 'sync' },
+  { a: { x: 7, y: 4, facing: 'right', seated: true },  b: { x: 8, y: 4, facing: 'left', seated: true },  kind: 'chat' },
+  { a: { x: 4, y: 6, facing: 'right', seated: false }, b: { x: 5, y: 6, facing: 'left', seated: false }, kind: 'sync' },
+  { a: { x: 7, y: 6, facing: 'right', seated: false }, b: { x: 8, y: 6, facing: 'left', seated: false }, kind: 'sync' },
 ];
 
-function isLabMember(ent) {
+function isBarResident(ent) {
+  return Boolean(ent && (
+    ent.id === 'resident-femme'
+    || ent.role === 'bar_femme'
+    || ent.avatarIndex === 12
+  ));
+}
+
+function isLabMember(ent, steinsGateEnabled = true) {
+  if (!steinsGateEnabled) return false;
+  if (isBarResident(ent)) return false;
   return Boolean(ent && (
     ent.avatarIndex === 0
     || ent.avatarIndex === 6
     || ent.avatarIndex === 7
+    || (ent.avatarIndex >= 8 && ent.avatarIndex <= 11)
+    || ent.isVisitor
     || ent.role === 'lead'
     || ent.role === 'lab_okabe'
     || ent.role === 'lab_daru'
@@ -167,10 +179,15 @@ export class InteractionDirector {
     this.directorTimer = 2.5;
     this.lastT = 0;
     this.worldline = 'sg';
+    this.steinsGateEnabled = true;
   }
 
   setWorldline(wl) {
     this.worldline = wl === 'sg0' ? 'sg0' : 'sg';
+  }
+
+  setSteinsGateEnabled(enabled) {
+    this.steinsGateEnabled = Boolean(enabled);
   }
 
   emitChat(payload) {
@@ -259,9 +276,9 @@ export class InteractionDirector {
     }
 
     // If an agent just switched to 'meeting', gently invite another meeting/idle agent for a huddle
-    if (ent.status === 'meeting' && prevStatus !== 'meeting') {
+    if (ent.status === 'meeting' && prevStatus !== 'meeting' && !isBarResident(ent)) {
       const others = [...entities.values()].filter(
-        (p) => p.id !== ent.id && !this.isBusyInSocial(p.id) && (p.status === 'meeting' || p.status === 'planning')
+        (p) => p.id !== ent.id && !isBarResident(p) && !this.isBusyInSocial(p.id) && (p.status === 'meeting' || p.status === 'planning')
       );
       if (others.length > 0 && !this.isBusyInSocial(ent.id)) {
         this.startHuddle([ent, others[0]], entities, t, playAudio);
@@ -315,8 +332,13 @@ export class InteractionDirector {
   triggerManualPair(targetId, entities, t, playAudio) {
     const target = entities.get(targetId);
     if (!target) return false;
+    const targetIsBar = isBarResident(target);
     const candidates = [...entities.values()].filter(
-      (e) => e.id !== targetId && e.status !== 'leaving' && !this.isBusyInSocial(e.id)
+      (e) => e.id !== targetId
+        && e.status !== 'leaving'
+        && !this.isBusyInSocial(e.id)
+        && !isBarResident(e)
+        && (!targetIsBar || !isLabMember(e, this.steinsGateEnabled))
     );
     if (candidates.length === 0) return false;
 
@@ -372,7 +394,9 @@ export class InteractionDirector {
   }
 
   triggerTeamHuddle(entities, t, playAudio) {
-    const eligible = [...entities.values()].filter((e) => e.status !== 'leaving' && e.status !== 'permission');
+    const eligible = [...entities.values()].filter(
+      (e) => e.status !== 'leaving' && e.status !== 'permission' && !isBarResident(e)
+    );
     if (eligible.length < 2) return false;
     // Clear existing interactions for up to 3 participants
     const group = eligible.slice(0, Math.min(3, eligible.length));
@@ -414,9 +438,11 @@ export class InteractionDirector {
   }
 
   startDeskVisit(visitor, host, entities, t, playAudio) {
+    // Femme Soule never leaves Reflux Bar to visit desks outside the bar
+    if (isBarResident(visitor)) return false;
     // Keep Future Gadget Lab residents (Kurisu, Okabe, Daru) inside the Future Gadget Lab
     // and prevent non-lab agents from intruding on Kurisu's exclusive lab workspace.
-    if (isLabMember(visitor) !== isLabMember(host)) return false;
+    if (isLabMember(visitor, this.steinsGateEnabled) !== isLabMember(host, this.steinsGateEnabled)) return false;
 
     const hostTx = Math.floor(host.x / TILE);
     const hostTy = Math.floor(host.y / TILE);
@@ -426,11 +452,29 @@ export class InteractionDirector {
       occupied.add(`${Math.floor(e.x / TILE)},${Math.floor(e.y / TILE)}`);
     }
 
-    const spot = findAdjacentTile(hostTx, hostTy, occupied);
-    if (!spot) return false;
+    // Lab pair reviews: the visitor pulls up the partner stool at the shared lab worktable
+    // so both stay properly seated on chairs instead of standing behind them.
+    let spot = null;
+    if (isLabMember(host, this.steinsGateEnabled) && host.seated && host.assignedDesk) {
+      const partnerId = host.assignedDesk === 'lead-0'
+        ? 'daru-0'
+        : host.assignedDesk === 'daru-0'
+          ? 'lead-0'
+          : null;
+      const partnerDesk = partnerId && ZONES.desks.find((d) => d.id === partnerId);
+      if (partnerDesk && !occupied.has(`${partnerDesk.chair.x},${partnerDesk.chair.y}`)) {
+        spot = { x: partnerDesk.chair.x, y: partnerDesk.chair.y, seated: true };
+      }
+    }
+
+    if (!spot) {
+      const adjacent = findAdjacentTile(hostTx, hostTy, occupied);
+      if (!adjacent) return false;
+      spot = { x: adjacent.x, y: adjacent.y, seated: false };
+    }
 
     const id = `inter-${this.nextId++}`;
-    const pool = isLabMember(host)
+    const pool = isLabMember(host, this.steinsGateEnabled)
       ? (this.worldline === 'sg0' ? LAB_ZERO_DIALOGUES : LAB_DIALOGUES)
       : (DESK_REVIEW_DIALOGUES[host.status] || DESK_REVIEW_DIALOGUES.default);
     const lines = pick(pool);
@@ -463,7 +507,7 @@ export class InteractionDirector {
       tx: spot.x,
       ty: spot.y,
       facing: faceToward({ x: (spot.x + 0.5) * TILE, y: (spot.y + 0.72) * TILE }, host),
-      seated: false,
+      seated: spot.seated === true,
       zone: host.zone,
       deskId: null,
     });
@@ -471,8 +515,10 @@ export class InteractionDirector {
   }
 
   startLoungeChat(a, b, entities, t, playAudio) {
-    const aLab = isLabMember(a);
-    const bLab = isLabMember(b);
+    // Keep Femme Soule inside Reflux Bar (never pulled to Cafe Lounge or Lab)
+    if (isBarResident(a) || isBarResident(b)) return false;
+    const aLab = isLabMember(a, this.steinsGateEnabled);
+    const bLab = isLabMember(b, this.steinsGateEnabled);
     if (aLab !== bLab) return false;
 
     const bothLab = aLab && bLab;
@@ -528,7 +574,8 @@ export class InteractionDirector {
 
   startHuddle(group, entities, t, playAudio) {
     if (group.length < 2) return false;
-    const allLab = group.every((g) => isLabMember(g));
+    if (group.some((g) => isBarResident(g))) return false;
+    const allLab = group.every((g) => isLabMember(g, this.steinsGateEnabled));
     const spots = ZONES.architectSpots;
     const id = `inter-${this.nextId++}`;
     const lines = pick(
@@ -576,13 +623,15 @@ export class InteractionDirector {
   }
 
   triggerLabRoundTable(entities, t, playAudio) {
-    const labMembers = [...entities.values()].filter((e) => isLabMember(e) && e.status !== 'leaving');
+    if (!this.steinsGateEnabled) return false;
+    const labMembers = [...entities.values()].filter((e) => isLabMember(e, true) && e.status !== 'leaving');
     if (labMembers.length < 2) return false;
     for (const m of labMembers) this.endInteractionFor(m.id, entities);
     return this.startHuddle(labMembers.slice(0, 3), entities, t, playAudio);
   }
 
   triggerLabPropReaction(propType, entities, t, playAudio) {
+    if (!this.steinsGateEnabled) return false;
     const list = [...entities.values()];
     const kurisu = list.find((e) => e.avatarIndex === 0 || e.id === 'resident-kurisu');
     const okabe = list.find((e) => e.avatarIndex === 6 || e.id === 'resident-okabe');
@@ -844,11 +893,11 @@ export class InteractionDirector {
   }
 
   pickAmbientInteraction(list, entities, t, playAudio) {
-    const free = list.filter((e) => !this.isBusyInSocial(e.id) && e.status !== 'leaving' && e.status !== 'permission');
+    const free = list.filter((e) => !e.isVisitor && !this.isBusyInSocial(e.id) && e.status !== 'leaving' && e.status !== 'permission');
     if (free.length < 2) return;
 
     // Priority A: 2+ idle/done agents in lounge -> cozy coffee lounge chat!
-    const loungeIdle = free.filter((e) => (e.status === 'idle' || e.status === 'done') && !e.walking);
+    const loungeIdle = free.filter((e) => !isBarResident(e) && (e.status === 'idle' || e.status === 'done') && !e.walking);
     if (loungeIdle.length >= 2 && Math.random() < 0.65) {
       const a = loungeIdle[0];
       const b = loungeIdle.find((x) => x.id !== a.id && (this.pairCooldowns.get(pairKey(a.id, x.id)) || 0) <= t);
@@ -863,7 +912,7 @@ export class InteractionDirector {
       (e) => e.atDestination && !e.walking && e.seated && ['coding', 'terminal', 'reading', 'planning', 'error'].includes(e.status)
     );
     const visitors = free.filter(
-      (e) => ['idle', 'done', 'thinking', 'meeting', 'planning'].includes(e.status) && !e.walking
+      (e) => !isBarResident(e) && ['idle', 'done', 'thinking', 'meeting', 'planning'].includes(e.status) && !e.walking
     );
 
     if (seatedHosts.length > 0 && visitors.length > 0 && Math.random() < 0.72) {
@@ -877,7 +926,7 @@ export class InteractionDirector {
     }
 
     // Priority C: Quick whiteboard huddle if 2+ non-coding agents are free or someone is in meeting/planning
-    const planners = free.filter((e) => ['meeting', 'planning', 'idle', 'done', 'thinking'].includes(e.status));
+    const planners = free.filter((e) => !isBarResident(e) && ['meeting', 'planning', 'idle', 'done', 'thinking'].includes(e.status));
     if (planners.length >= 2 && Math.random() < 0.45) {
       const a = planners[0];
       const b = planners.find((x) => x.id !== a.id && (this.pairCooldowns.get(pairKey(a.id, x.id)) || 0) <= t);

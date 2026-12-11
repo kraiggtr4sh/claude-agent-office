@@ -1,10 +1,18 @@
-// Crisp 2D Pixel Art 6-Wing Role-Based Office Renderer (HiDPI text overlays + 60fps)
-import { TILE, COLS, ROWS, WORLD_W, WORLD_H, ROOMS, PARTITION_WALLS, FURNITURE, ZONES } from './office-map.js';
+// Crisp 2D Pixel Art Multi-Wing Role-Based Office Renderer (HiDPI text overlays + 60fps)
+import { TILE, COLS, ROWS, WORLD_W, WORLD_H, getMapBounds, ROOMS, PARTITION_WALLS, DOORS, FURNITURE, ZONES } from './office-map.js';
 import { getAsset, getFloorTile } from './asset-loader.js';
 import {
   drawCharacter,
   drawOfficeCat,
-  drawChair,
+  drawChairTop,
+  drawChairBack,
+  drawBarBackShelf,
+  drawBarCounter,
+  drawBarStool,
+  drawBarBooth,
+  drawBarTable,
+  drawBarJukebox,
+  drawBarBarrel,
   drawLabWhiteboard,
   drawLabSofa,
   drawLabCoffeeTable,
@@ -13,6 +21,13 @@ import {
   drawPhoneWaveBench,
   drawDaruDesk,
   drawLabShelf,
+  drawLabBoxes,
+  drawLabWallFan,
+  drawLabCupboard,
+  drawLabSteelDoor,
+  drawLabKitchenette,
+  drawLabBathCurtain,
+  drawLabVacuum,
   drawExecutiveDesk,
   drawBlueprintTable,
   drawWhiteboard,
@@ -39,6 +54,8 @@ import {
   drawClawdMatEmblem,
   drawAgyLogoPlaque,
   drawAgyMatEmblem,
+  drawOpencodeLogoPlaque,
+  drawOpencodeMatEmblem,
   drawFishTank,
 } from './sprites.js';
 
@@ -58,10 +75,11 @@ const STATUS_BADGE = {
 };
 
 const SOCIAL_BUBBLE_STYLE = {
-  review: { bg: '#3a2b17', border: '#ffbd59', text: '#fff0cc', icon: 'PAIR' },
-  chat:   { bg: '#382923', border: '#e8b074', text: '#fce9d5', icon: 'CHAT' },
-  huddle: { bg: '#301f4a', border: '#c89bff', text: '#efe0ff', icon: 'SYNC' },
-  sync:   { bg: '#1b3a3a', border: '#5ce1e6', text: '#d4fcff', icon: 'PING' },
+  review:  { bg: '#3a2b17', border: '#ffbd59', text: '#fff0cc', icon: 'PAIR' },
+  chat:    { bg: '#382923', border: '#e8b074', text: '#fce9d5', icon: 'CHAT' },
+  huddle:  { bg: '#301f4a', border: '#c89bff', text: '#efe0ff', icon: 'SYNC' },
+  sync:    { bg: '#1b3a3a', border: '#5ce1e6', text: '#d4fcff', icon: 'PING' },
+  visitor: { bg: '#18324a', border: '#7ad4ff', text: '#e6f7ff', icon: 'LAB' },
 };
 
 const PACKET_COLORS = {
@@ -88,24 +106,29 @@ const DUST_MOTES = Array.from({ length: 20 }, (_, i) => ({
 }));
 
 // Lookup set of all solid wall tiles (outer perimeter + interior partition walls)
-// so wall segments weld cleanly at every corner, T-junction, and perimeter edge.
+// rebuilt dynamically whenever plugins change map dimensions or partitions.
 const WALL_TILE_SET = new Set();
-for (let y = 0; y < ROWS; y++) {
-  for (let x = 0; x < COLS; x++) {
-    if (y < 3 || y === ROWS - 1 || x === 0 || x === COLS - 1) {
-      if (!(y === ROWS - 1 && (x === 20 || x === 21))) {
-        WALL_TILE_SET.add(`${x},${y}`);
+function rebuildWallTileSet() {
+  WALL_TILE_SET.clear();
+  const { cols, rows } = getMapBounds();
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      if (y < 3 || y === rows - 1 || x === 0 || x === cols - 1) {
+        if (!(y === rows - 1 && (x === 20 || x === 21))) {
+          WALL_TILE_SET.add(`${x},${y}`);
+        }
+      }
+    }
+  }
+  for (const wall of PARTITION_WALLS) {
+    for (let dy = 0; dy < wall.h; dy++) {
+      for (let dx = 0; dx < wall.w; dx++) {
+        WALL_TILE_SET.add(`${wall.x + dx},${wall.y + dy}`);
       }
     }
   }
 }
-for (const wall of PARTITION_WALLS) {
-  for (let dy = 0; dy < wall.h; dy++) {
-    for (let dx = 0; dx < wall.w; dx++) {
-      WALL_TILE_SET.add(`${wall.x + dx},${wall.y + dy}`);
-    }
-  }
-}
+rebuildWallTileSet();
 function isWallTile(tx, ty) {
   return WALL_TILE_SET.has(`${tx},${ty}`);
 }
@@ -115,58 +138,404 @@ export class OfficeRenderer {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.offscreen = document.createElement('canvas');
-    // 2x crisp internal pixel buffer (1024x640) so standard 16x32 sprites stay pixel-identical
-    // while high-detail 36x64 pixel-art characters (e.g. Makise Kurisu) render at full 1:1 sharpness
-    this.offscreen.width = WORLD_W * 2;
-    this.offscreen.height = WORLD_H * 2;
+    const { worldW, worldH } = getMapBounds();
+    // Integer HiDPI internal pixel buffer (2x-4x) so 16x16 pixel tiles stay 100% crisp
+    // while HD character sheets render at full sharpness
+    this.bufScale = 2;
+    this.offscreen.width = worldW * this.bufScale;
+    this.offscreen.height = worldH * this.bufScale;
     this.octx = this.offscreen.getContext('2d');
     this.octx.imageSmoothingEnabled = false;
 
     this.theme = 'night';
     this.provider = 'claude';
     this.worldline = 'sg'; // 'sg' (1.048596) | 'sg0' (1.130205 Beta / Black Okabe)
+    this.steinsGateEnabled = true;
+    this.femmeBarEnabled = false;
     this.steinerTimer = 0;
     this.steinerTarget = 'sg';
+    this.visitorBanner = null;
     this.phoneWaveBurst = 0;
     this.crtChannel = 0;
     this.scale = 2;
     this.dpr = window.devicePixelRatio || 1;
-    this.cssW = WORLD_W * 2;
-    this.cssH = WORLD_H * 2;
+    this.cssW = worldW * 2;
+    this.cssH = worldH * 2;
     this.particles = [];
     this.packets = [];
     this.pixelSparks = [];
+    this.doorStates = new Map();
+    this.plaqueRects = [];
+    this.camera = {
+      x: worldW / 2,
+      y: worldH / 2,
+      zoom: 1,
+      targetX: worldW / 2,
+      targetY: worldH / 2,
+      targetZoom: 1,
+      roomId: null,
+    };
+    this.resize();
+  }
+
+  clampCamera(x, y, zoom) {
+    const { worldW, worldH } = getMapBounds();
+    const z = Math.max(1, Math.min(3.1, zoom));
+    const halfW = (worldW / z) / 2;
+    const halfH = (worldH / z) / 2;
+    const cx = z <= 1.001 ? worldW / 2 : Math.max(halfW, Math.min(worldW - halfW, x));
+    const cy = z <= 1.001 ? worldH / 2 : Math.max(halfH, Math.min(worldH - halfH, y));
+    return { x: cx, y: cy, zoom: z };
+  }
+
+  getCameraViewport() {
+    const { worldW, worldH } = getMapBounds();
+    const z = Math.max(1, this.camera.zoom);
+    const vw = worldW / z;
+    const vh = worldH / z;
+    const vx = Math.max(0, Math.min(worldW - vw, this.camera.x - vw / 2));
+    const vy = Math.max(0, Math.min(worldH - vh, this.camera.y - vh / 2));
+    return { vx, vy, vw, vh, s: this.scale * z };
+  }
+
+  worldToScreen(wx, wy) {
+    const { vx, vy, s } = this.getCameraViewport();
+    return {
+      x: (wx - vx) * s,
+      y: (wy - vy) * s,
+    };
+  }
+
+  zoomToRoom(roomId) {
+    if (!roomId || roomId === 'all') {
+      return this.resetZoom();
+    }
+    const room = ROOMS.find((r) => r.id === roomId);
+    if (!room) return this.resetZoom();
+
+    const { worldW, worldH } = getMapBounds();
+    // Frame room generously: include top wall/windows/back-bar shelf when room is on top row
+    const topWallPad = room.y <= 3 ? 2.4 : 0.7;
+    const x0 = Math.max(0, (room.x - 0.8) * TILE);
+    const y0 = Math.max(0, (room.y - topWallPad) * TILE);
+    const x1 = Math.min(worldW, (room.x + room.w + 0.8) * TILE);
+    const y1 = Math.min(worldH, (room.y + room.h + 0.85) * TILE);
+
+    const spanW = Math.max(TILE * 6, x1 - x0);
+    const spanH = Math.max(TILE * 6, y1 - y0);
+    const fitZoom = Math.min(worldW / spanW, worldH / spanH);
+    const clamped = this.clampCamera((x0 + x1) / 2, (y0 + y1) / 2, Math.max(1.35, Math.min(2.75, fitZoom)));
+
+    this.camera.targetX = clamped.x;
+    this.camera.targetY = clamped.y;
+    this.camera.targetZoom = clamped.zoom;
+    this.camera.roomId = room.id;
+    return room.id;
+  }
+
+  resetZoom() {
+    const { worldW, worldH } = getMapBounds();
+    this.camera.targetX = worldW / 2;
+    this.camera.targetY = worldH / 2;
+    this.camera.targetZoom = 1;
+    this.camera.roomId = null;
+    return null;
+  }
+
+  zoomBy(deltaZoom, anchorWorldX = null, anchorWorldY = null) {
+    const nextZoom = Math.max(1, Math.min(3.0, this.camera.targetZoom + deltaZoom));
+    if (nextZoom <= 1.03) {
+      return this.resetZoom();
+    }
+    let nextX = this.camera.targetX;
+    let nextY = this.camera.targetY;
+    if (anchorWorldX !== null && anchorWorldY !== null) {
+      const ratio = 1 - (this.camera.targetZoom / nextZoom);
+      nextX = this.camera.targetX + (anchorWorldX - this.camera.targetX) * ratio;
+      nextY = this.camera.targetY + (anchorWorldY - this.camera.targetY) * ratio;
+    }
+    const clamped = this.clampCamera(nextX, nextY, nextZoom);
+    this.camera.targetX = clamped.x;
+    this.camera.targetY = clamped.y;
+    this.camera.targetZoom = clamped.zoom;
+    const hitRoom = this.findRoomAtWorld(clamped.x, clamped.y);
+    this.camera.roomId = hitRoom ? hitRoom.id : null;
+    return this.camera.roomId;
+  }
+
+  panByScreenDelta(dxCss, dyCss) {
+    if (this.camera.zoom <= 1.02 && this.camera.targetZoom <= 1.02) return;
+    const s = this.scale * this.camera.zoom;
+    const clamped = this.clampCamera(
+      this.camera.targetX - dxCss / s,
+      this.camera.targetY - dyCss / s,
+      this.camera.targetZoom,
+    );
+    this.camera.targetX = clamped.x;
+    this.camera.targetY = clamped.y;
+    this.camera.x = clamped.x;
+    this.camera.y = clamped.y;
+    const hitRoom = this.findRoomAtWorld(clamped.x, clamped.y);
+    this.camera.roomId = hitRoom ? hitRoom.id : null;
+  }
+
+  updateCamera(dt) {
+    const ease = 1 - Math.exp(-9.5 * Math.min(dt, 0.08));
+    this.camera.x += (this.camera.targetX - this.camera.x) * ease;
+    this.camera.y += (this.camera.targetY - this.camera.y) * ease;
+    this.camera.zoom += (this.camera.targetZoom - this.camera.zoom) * ease;
+
+    if (Math.abs(this.camera.targetZoom - this.camera.zoom) < 0.002) {
+      this.camera.zoom = this.camera.targetZoom;
+    }
+    if (Math.abs(this.camera.targetX - this.camera.x) < 0.08) {
+      this.camera.x = this.camera.targetX;
+    }
+    if (Math.abs(this.camera.targetY - this.camera.y) < 0.08) {
+      this.camera.y = this.camera.targetY;
+    }
+    const clamped = this.clampCamera(this.camera.x, this.camera.y, this.camera.zoom);
+    this.camera.x = clamped.x;
+    this.camera.y = clamped.y;
+    this.camera.zoom = clamped.zoom;
+  }
+
+  findRoomAtWorld(wx, wy) {
+    const tx = wx / TILE;
+    const ty = wy / TILE;
+    for (const room of ROOMS) {
+      if (room.id === 'foyer') continue;
+      const topY = room.y <= 3 ? 0 : room.y - 0.3;
+      if (tx >= room.x - 0.3 && tx <= room.x + room.w + 0.3 && ty >= topY && ty <= room.y + room.h + 0.3) {
+        return room;
+      }
+    }
+    return null;
+  }
+
+  findPlaqueAtScreen(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const cssX = ((clientX - rect.left) / rect.width) * this.cssW;
+    const cssY = ((clientY - rect.top) / rect.height) * this.cssH;
+    for (const p of this.plaqueRects) {
+      if (cssX >= p.x - 2 && cssX <= p.x + p.w + 2 && cssY >= p.y - 2 && cssY <= p.y + p.h + 2) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  getDoorState(doorId) {
+    let st = this.doorStates.get(doorId);
+    if (!st) {
+      st = {
+        open: 0,
+        target: 0,
+        manualHoldUntil: 0,
+        manualOpen: false,
+        wasOpen: false,
+        lastSfxAt: -10,
+      };
+      this.doorStates.set(doorId, st);
+    }
+    return st;
+  }
+
+  findDoorAt(wx, wy) {
+    for (const door of DOORS) {
+      const pad = 2;
+      const x0 = door.x * TILE - pad;
+      const y0 = door.y * TILE - pad;
+      const x1 = (door.x + door.w) * TILE + pad;
+      const y1 = (door.y + door.h) * TILE + pad;
+      if (wx >= x0 && wx <= x1 && wy >= y0 && wy <= y1) {
+        return door;
+      }
+    }
+    return null;
+  }
+
+  toggleDoor(doorId, t, sfx, playAudio = true) {
+    const door = DOORS.find((d) => d.id === doorId);
+    if (!door) return false;
+    const st = this.getDoorState(door.id);
+    const nextOpen = st.open < 0.5;
+    st.manualOpen = nextOpen;
+    st.manualHoldUntil = nextOpen ? t + 8.0 : t + 3.5;
+    st.target = nextOpen ? 1 : 0;
+    const cx = (door.x + door.w / 2) * TILE;
+    const cy = (door.y + door.h / 2) * TILE;
+    this.spawnPixelSparks(cx, cy, door.accent || '#ffbd59', 7);
+    if (playAudio && sfx) {
+      if (nextOpen) sfx.doorOpen(door.style);
+      else sfx.doorClose(door.style);
+      st.lastSfxAt = t;
+    }
+    return nextOpen;
+  }
+
+  updateDoors(entities, dt, t, sfx = null, playAudio = false) {
+    for (const door of DOORS) {
+      const st = this.getDoorState(door.id);
+      const x0 = door.x * TILE;
+      const y0 = door.y * TILE;
+      const x1 = (door.x + door.w) * TILE;
+      const y1 = (door.y + door.h) * TILE;
+      const padX = door.orient === 'v' ? 24 : 14;
+      const padY = door.orient === 'h' ? 24 : 14;
+
+      let agentNear = false;
+      for (const ent of entities) {
+        if (
+          ent.x >= x0 - padX
+          && ent.x <= x1 + padX
+          && ent.y >= y0 - padY
+          && ent.y <= y1 + padY
+        ) {
+          agentNear = true;
+          break;
+        }
+        // Anticipate agent walking into doorway within next 2 tiles so door opens smoothly ahead of them!
+        if (ent.walking && Array.isArray(ent.path) && ent.path.length > 0) {
+          const lookahead = Math.min(2, ent.path.length);
+          for (let i = 0; i < lookahead; i++) {
+            const step = ent.path[i];
+            if (
+              step.x >= door.x - 1
+              && step.x <= door.x + door.w
+              && step.y >= door.y - 1
+              && step.y <= door.y + door.h
+            ) {
+              agentNear = true;
+              break;
+            }
+          }
+          if (agentNear) break;
+        }
+      }
+
+      if (agentNear) {
+        st.target = 1;
+      } else if (t < st.manualHoldUntil) {
+        st.target = st.manualOpen ? 1 : 0;
+      } else {
+        st.target = 0;
+      }
+
+      const prevOpen = st.open;
+      const speed = st.target > st.open ? 4.8 : 3.0;
+      if (st.open < st.target) {
+        st.open = Math.min(st.target, st.open + dt * speed);
+      } else if (st.open > st.target) {
+        st.open = Math.max(st.target, st.open - dt * speed);
+      }
+
+      // Trigger subtle automatic door SFX when an agent opens/closes a door (throttled)
+      if (playAudio && sfx && t - st.lastSfxAt > 0.7) {
+        if (!st.wasOpen && st.open > 0.18 && prevOpen <= 0.18) {
+          sfx.doorOpen(door.style);
+          st.lastSfxAt = t;
+          st.wasOpen = true;
+        } else if (st.wasOpen && st.open < 0.15 && prevOpen >= 0.15) {
+          sfx.doorClose(door.style);
+          st.lastSfxAt = t;
+          st.wasOpen = false;
+        }
+      } else {
+        if (st.open > 0.25) st.wasOpen = true;
+        else if (st.open < 0.1) st.wasOpen = false;
+      }
+    }
+  }
+
+  setSteinsGateEnabled(enabled) {
+    this.steinsGateEnabled = Boolean(enabled);
+    if (!this.steinsGateEnabled) {
+      this.steinerTimer = 0;
+      this.phoneWaveBurst = 0;
+    }
+    rebuildWallTileSet();
+  }
+
+  setFemmeBarEnabled(enabled) {
+    this.femmeBarEnabled = Boolean(enabled);
+    rebuildWallTileSet();
+    if (!this.femmeBarEnabled && this.camera.roomId === 'reflux_bar') {
+      this.resetZoom();
+    } else if (this.camera.roomId) {
+      this.zoomToRoom(this.camera.roomId);
+    } else {
+      const { worldW, worldH } = getMapBounds();
+      this.camera.x = worldW / 2;
+      this.camera.y = worldH / 2;
+      this.camera.targetX = worldW / 2;
+      this.camera.targetY = worldH / 2;
+    }
     this.resize();
   }
 
   triggerReadingSteiner(nextWorldline) {
+    if (!this.steinsGateEnabled) return;
     this.worldline = nextWorldline === 'sg0' ? 'sg0' : 'sg';
     this.steinerTarget = this.worldline;
     this.steinerTimer = 1.65;
   }
 
+  triggerVisitorBanner(info) {
+    this.visitorBanner = {
+      ...info,
+      life: 4.0,
+      maxLife: 4.0,
+    };
+  }
+
   resize() {
     const parent = this.canvas.parentElement;
     if (!parent) return;
+    const { worldW, worldH } = getMapBounds();
     const availW = parent.clientWidth - 24;
-    const availH = parent.clientHeight - 46;
-    const fitScale = Math.min(availW / WORLD_W, availH / WORLD_H);
-    this.scale = Math.max(1, Math.min(3, fitScale >= 2 ? Math.floor(fitScale * 2) / 2 : fitScale));
+    const availH = parent.clientHeight - 78;
+    const fitScale = Math.min(availW / worldW, availH / worldH);
+    this.scale = Math.max(0.85, Math.min(3, fitScale >= 2 ? Math.floor(fitScale * 2) / 2 : fitScale));
     this.dpr = Math.min(window.devicePixelRatio || 1, 3);
-    this.cssW = Math.round(WORLD_W * this.scale);
-    this.cssH = Math.round(WORLD_H * this.scale);
+    this.cssW = Math.round(worldW * this.scale);
+    this.cssH = Math.round(worldH * this.scale);
     this.canvas.style.width = `${this.cssW}px`;
     this.canvas.style.height = `${this.cssH}px`;
     this.canvas.width = Math.round(this.cssW * this.dpr);
     this.canvas.height = Math.round(this.cssH * this.dpr);
+    // Keep internal buffer sharp (3x-4x) even when zoomed into individual rooms
+    const targetBufScale = Math.max(3, Math.min(4, Math.ceil(this.scale * this.dpr)));
+    if (
+      targetBufScale !== this.bufScale
+      || this.offscreen.width !== worldW * targetBufScale
+      || this.offscreen.height !== worldH * targetBufScale
+    ) {
+      this.bufScale = targetBufScale;
+      this.offscreen.width = worldW * this.bufScale;
+      this.offscreen.height = worldH * this.bufScale;
+      this.octx.imageSmoothingEnabled = false;
+    }
+    const clamped = this.clampCamera(this.camera.x, this.camera.y, this.camera.zoom);
+    this.camera.x = clamped.x;
+    this.camera.y = clamped.y;
+    this.camera.zoom = clamped.zoom;
+    const clampedT = this.clampCamera(this.camera.targetX, this.camera.targetY, this.camera.targetZoom);
+    this.camera.targetX = clampedT.x;
+    this.camera.targetY = clampedT.y;
+    this.camera.targetZoom = clampedT.zoom;
     this.ctx.imageSmoothingEnabled = false;
   }
 
   screenToWorld(clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect();
+    const cssX = ((clientX - rect.left) / rect.width) * this.cssW;
+    const cssY = ((clientY - rect.top) / rect.height) * this.cssH;
+    const { vx, vy, s } = this.getCameraViewport();
     return {
-      x: ((clientX - rect.left) / rect.width) * WORLD_W,
-      y: ((clientY - rect.top) / rect.height) * WORLD_H,
+      x: vx + cssX / s,
+      y: vy + cssY / s,
     };
   }
 
@@ -220,15 +589,20 @@ export class OfficeRenderer {
       fishTankHovered = false,
       hoveredArcade = null,
       hoveredLabProp = null,
+      hoveredDoor = null,
+      hoveredPlaqueId = null,
       fishList = [],
       socialLinks = [],
+      kyoumaCutscene = null,
+      kurisuCutscene = null,
       t,
       dt,
     } = state;
+    this.updateCamera(dt);
     if (this.steinerTimer > 0) this.steinerTimer = Math.max(0, this.steinerTimer - dt);
     if (this.phoneWaveBurst > 0) this.phoneWaveBurst = Math.max(0, this.phoneWaveBurst - dt);
     const ctx = this.octx;
-    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    ctx.setTransform(this.bufScale, 0, 0, this.bufScale, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
     // 1. Role-themed flooring per wing + central hallway
@@ -256,12 +630,21 @@ export class OfficeRenderer {
       const fx = item.x * TILE;
       const fy = item.y * TILE;
       if (item.type === 'lab_whiteboard') drawLabWhiteboard(ctx, fx, fy - 12, t, this.worldline);
+      else if (item.type === 'lab_wall_fan') drawLabWallFan(ctx, fx, fy, t);
+      else if (item.type === 'lab_cupboard') drawLabCupboard(ctx, fx, fy);
+      else if (item.type === 'lab_steel_door') drawLabSteelDoor(ctx, fx, fy);
+      else if (item.type === 'bar_back_shelf') drawBarBackShelf(ctx, fx, fy, t);
       else if (item.type === 'whiteboard') drawWhiteboard(ctx, fx, fy - 12, t);
       else if (item.type === 'corkboard') drawCorkboard(ctx, fx, fy - 12);
       else if (item.type === 'telemetry_wall') drawTelemetryWall(ctx, fx, fy - 12, serverActive, t);
     }
 
-    // Chairs under desks (tinted slightly per room)
+    // 3. Y-sorted queue: partition walls + furniture + office cat + agents
+    const drawList = [];
+
+    // Back-facing office chairs are split into 2 layers around the seated occupant:
+    //   1. drawChairTop  (sortY = chair.y*TILE + 2)    -> BEHIND seated character (head/hair/shoulders stay crisp on top)
+    //   2. drawChairBack (sortY = chair.y*TILE + 12.5) -> IN FRONT of seated character (lower backrest & casters cover legs)
     const chairTints = {
       architect: '#5c3b2e',
       research: '#3c5749',
@@ -270,11 +653,18 @@ export class OfficeRenderer {
       qa: '#4d5b73',
     };
     for (const d of ZONES.desks) {
-      drawChair(ctx, (d.chair.x + 0.5) * TILE, (d.chair.y + 0.5) * TILE, chairTints[d.room] || '#3b425c');
+      const cx = (d.chair.x + 0.5) * TILE;
+      const cy = (d.chair.y + 0.5) * TILE;
+      const tint = chairTints[d.room] || '#3b425c';
+      drawList.push({
+        sortY: d.chair.y * TILE + 2,
+        draw: () => drawChairTop(ctx, cx, cy, tint),
+      });
+      drawList.push({
+        sortY: d.chair.y * TILE + 12.5,
+        draw: () => drawChairBack(ctx, cx, cy, tint),
+      });
     }
-
-    // 3. Y-sorted queue: partition walls + furniture + office cat + agents
-    const drawList = [];
 
     // Interior partition walls (Y-sorted so agents walk naturally behind/in front of dividers!)
     for (const wall of PARTITION_WALLS) {
@@ -282,6 +672,18 @@ export class OfficeRenderer {
       drawList.push({
         sortY,
         draw: () => this.drawPartitionWall(ctx, wall),
+      });
+    }
+
+    // Animated room & entrance doors (Y-sorted with partition walls for crisp depth)
+    for (const door of DOORS) {
+      const st = this.getDoorState(door.id);
+      const isHovered = Boolean(hoveredDoor && hoveredDoor.id === door.id);
+      const sortY = (door.y + door.h) * TILE - 0.5;
+      drawList.push({
+        sortY,
+        priority: 1,
+        draw: () => this.drawDoor(ctx, door, st, t, isHovered),
       });
     }
 
@@ -304,12 +706,18 @@ export class OfficeRenderer {
       if (item.wallMounted) continue;
       const fx = item.x * TILE;
       const fy = item.y * TILE;
-      const sortY = (item.y + item.h) * TILE - ((item.type === 'sofa' || item.type === 'lab_sofa') ? 14 : 2);
+      const sortY = (item.y + item.h) * TILE - ((item.type === 'sofa' || item.type === 'lab_sofa' || item.type === 'bar_booth') ? 14 : item.type === 'bar_stool' ? 12 : 2);
       drawList.push({
         sortY,
         draw: () => {
           const mode = item.deskId ? (deskStatus.get(item.deskId) || 'off') : null;
           switch (item.type) {
+            case 'bar_counter':     drawBarCounter(ctx, fx, fy, t, hoveredLabProp?.type === 'bar_counter'); break;
+            case 'bar_stool':       drawBarStool(ctx, fx, fy); break;
+            case 'bar_booth':       drawBarBooth(ctx, fx, fy); break;
+            case 'bar_table':       drawBarTable(ctx, fx, fy, t); break;
+            case 'bar_jukebox':     drawBarJukebox(ctx, fx, fy, t, hoveredLabProp?.type === 'bar_jukebox'); break;
+            case 'bar_barrel':      drawBarBarrel(ctx, fx, fy); break;
             case 'lab_sofa':        drawLabSofa(ctx, fx, fy); break;
             case 'lab_coffee_table':drawLabCoffeeTable(ctx, fx, fy, t, this.worldline, hoveredLabProp?.type === 'lab_coffee_table'); break;
             case 'lab_crt_fridge':  drawLabCrtFridge(ctx, fx, fy, t, this.worldline, this.crtChannel, hoveredLabProp?.type === 'lab_crt_fridge'); break;
@@ -317,6 +725,10 @@ export class OfficeRenderer {
             case 'phonewave_bench': drawPhoneWaveBench(ctx, fx, fy, t, this.worldline, this.phoneWaveBurst, hoveredLabProp?.type === 'phonewave_bench'); break;
             case 'daru_desk':       drawDaruDesk(ctx, fx, fy, mode, t); break;
             case 'lab_shelf':       drawLabShelf(ctx, fx, fy, t); break;
+            case 'lab_boxes':       drawLabBoxes(ctx, fx, fy); break;
+            case 'lab_kitchenette': drawLabKitchenette(ctx, fx, fy, t); break;
+            case 'lab_bath_curtain':drawLabBathCurtain(ctx, fx, fy, t); break;
+            case 'lab_vacuum':      drawLabVacuum(ctx, fx, fy, t); break;
             case 'exec_desk':       drawExecutiveDesk(ctx, fx, fy, mode, t); break;
             case 'blueprint_table':drawBlueprintTable(ctx, fx, fy); break;
             case 'research_desk':  drawResearchDesk(ctx, fx, fy, mode, t); break;
@@ -371,7 +783,9 @@ export class OfficeRenderer {
             waving: isWaving,
             selected: ent.id === selectedId,
             hovered: ent.id === hoveredId,
-            worldline: this.worldline,
+            worldline: this.steinsGateEnabled ? this.worldline : 'sg',
+            steinsGateEnabled: this.steinsGateEnabled,
+            drunk: Boolean(ent.drunkUntil && ent.drunkUntil > t),
             t,
           });
         },
@@ -390,22 +804,39 @@ export class OfficeRenderer {
     // 4. Role-colored ambient lighting pools
     this.drawLighting(ctx, deskStatus, t);
 
-    // 5. Blit crisp 512x320 pixel-art scene to HiDPI display canvas
+    // 5. Blit crisp pixel-art camera viewport to HiDPI display canvas
+    const { vx, vy, vw, vh } = this.getCameraViewport();
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx.imageSmoothingEnabled = false;
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.ctx.drawImage(this.offscreen, 0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.drawImage(
+      this.offscreen,
+      vx * this.bufScale,
+      vy * this.bufScale,
+      vw * this.bufScale,
+      vh * this.bufScale,
+      0,
+      0,
+      this.canvas.width,
+      this.canvas.height,
+    );
 
     // 6. Render razor-sharp HiDPI overlays (room plaques, nameplates, speech bubbles, packets, particles)
     this.ctx.save();
     this.ctx.scale(this.dpr, this.dpr);
-    this.drawRoomPlaques(this.ctx);
+    if (window.__officeDebug && window.__officeDebug.overlays === false) {
+      this.ctx.restore();
+      return;
+    }
+    this.drawRoomPlaques(this.ctx, hoveredPlaqueId);
     if (fishTankHovered) {
       this.drawFishTankTooltip(this.ctx, fishList.length);
     } else if (hoveredArcade) {
       this.drawArcadeTooltip(this.ctx, hoveredArcade);
     } else if (hoveredLabProp) {
       this.drawLabPropTooltip(this.ctx, hoveredLabProp);
+    } else if (hoveredDoor) {
+      this.drawDoorTooltip(this.ctx, hoveredDoor);
     }
     const placedBubbles = [];
     // Draw prioritized agents (selected / hovered / actively speaking socially / Kurisu) last so they sit on top
@@ -422,14 +853,23 @@ export class OfficeRenderer {
     if (this.steinerTimer > 0) {
       this.drawReadingSteinerOverlay(this.ctx, t);
     }
+    if (this.visitorBanner) {
+      this.drawVisitorBanner(this.ctx, dt);
+    }
+    if (kyoumaCutscene && kyoumaCutscene.isPlaying()) {
+      kyoumaCutscene.render(this.ctx, this.cssW, this.cssH, t);
+    } else if (kurisuCutscene && kurisuCutscene.isPlaying()) {
+      kurisuCutscene.render(this.ctx, this.cssW, this.cssH, t);
+    }
     this.ctx.restore();
   }
 
   drawFloors(ctx) {
+    const { cols, rows } = getMapBounds();
     // Base central hallway (warm cozy oak corridor using pixel floor texture)
     const hallTile = getFloorTile('floor_1', '#735b4b', 0.34);
-    for (let ty = 3; ty < ROWS; ty++) {
-      for (let tx = 0; tx < COLS; tx++) {
+    for (let ty = 3; ty < rows; ty++) {
+      for (let tx = 0; tx < cols; tx++) {
         const pxX = tx * TILE;
         const pxY = ty * TILE;
         if (hallTile) {
@@ -450,6 +890,7 @@ export class OfficeRenderer {
       cyber:  getFloorTile('floor_2', '#4d3938', 0.42),
       lab:    getFloorTile('floor_3', '#4b5b5c', 0.34),
       lounge: getFloorTile('floor_0', '#543848', 0.34),
+      bar:    getFloorTile('floor_2', '#3d1c2e', 0.46),
     };
     for (const room of ROOMS) {
       const tileSprite = roomTileMap[room.floor];
@@ -519,17 +960,55 @@ export class OfficeRenderer {
     }
 
     // --- ROLE FLOOR ACCENT RUGS & MARKINGS ---
-    // 1. Future Gadget Lab: open-source vintage woven rug under orange sofa & coffee table + Kurisu's lab mat!
-    const labRug = getAsset('lab_rug');
-    if (labRug) {
-      ctx.drawImage(labRug, 1 * TILE, 4 * TILE + 2, 4 * TILE, 2 * TILE);
+    if (this.steinsGateEnabled) {
+      // 1. Future Gadget Lab: faithful 3-zone floor markings (Dev Room workshop mat | Living Area vintage rug | Steel Door entry mat)
+      const labCarpet = getAsset('carpet_0');
+      if (labCarpet) {
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(labCarpet, 1 * TILE + 2, 6 * TILE + 4, 5 * TILE + 8, 3 * TILE);
+        ctx.restore();
+      }
+      ctx.fillStyle = 'rgba(28, 22, 24, 0.35)';
+      ctx.fillRect(5 * TILE - 1, 3 * TILE, 2, 7 * TILE);
+      ctx.fillStyle = '#3b2e31';
+      ctx.fillRect(5 * TILE - 3, 3 * TILE, 5, 4);
+      ctx.fillRect(5 * TILE - 3, 9 * TILE + 12, 5, 4);
+      const labRug = getAsset('lab_rug');
+      if (labRug) {
+        ctx.drawImage(labRug, 6 * TILE - 2, 4 * TILE + 2, 3 * TILE + 6, 2 * TILE);
+      } else {
+        ctx.fillStyle = '#6e523a';
+        ctx.fillRect(6 * TILE, 4 * TILE + 2, 3 * TILE + 2, 2 * TILE);
+      }
+      ctx.fillStyle = '#47434a';
+      ctx.fillRect(9 * TILE + 2, 3 * TILE + 1, 2 * TILE - 4, 11);
+      ctx.fillStyle = '#5e5961';
+      ctx.fillRect(9 * TILE + 3, 3 * TILE + 2, 2 * TILE - 6, 9);
     } else {
-      ctx.fillStyle = '#6e523a';
-      ctx.fillRect(1 * TILE + 2, 4 * TILE + 2, 3 * TILE + 4, 2 * TILE + 6);
+      // 1. Normal Office Architect Suite: cozy executive rug under lounge sofa & drafting center
+      const archRug = getAsset('off_rug_teal') || getAsset('carpet_0');
+      if (archRug) {
+        ctx.drawImage(archRug, 2 * TILE - 4, 4 * TILE, 4 * TILE, 2 * TILE + 6);
+      }
     }
-    const labCarpet = getAsset('carpet_0');
-    if (labCarpet) {
-      ctx.drawImage(labCarpet, 2 * TILE, 7 * TILE + 8, 3 * TILE, 2 * TILE);
+
+    // Femme Soule's Bar crimson velvet runner carpet aligned cleanly with the y=11 doorway & corridor
+    if (this.femmeBarEnabled) {
+      const matX = 35 * TILE + 1;
+      const matY = 11 * TILE + 1;
+      const matW = 8 * TILE + 14; // spans doorway (x=35) cleanly into bar aisle (to x=43) with margin before east wall
+      const matH = TILE - 2;
+      ctx.fillStyle = '#5c1839';
+      ctx.fillRect(matX, matY, matW, matH);
+      ctx.fillStyle = '#852452';
+      ctx.fillRect(matX + 2, matY + 2, matW - 4, matH - 4);
+      ctx.fillStyle = '#d9a441';
+      ctx.fillRect(matX, matY + 1, matW, 1);
+      ctx.fillRect(matX, matY + matH - 2, matW, 1);
+      // Gold woven end-caps at doorway threshold & inner lounge end
+      ctx.fillRect(matX + 1, matY + 2, 1, matH - 4);
+      ctx.fillRect(matX + matW - 2, matY + 2, 1, matH - 4);
     }
 
     // 2. Research Lab open-source blue/gold patterned rug
@@ -571,6 +1050,12 @@ export class OfficeRenderer {
       ctx.fillStyle = '#25395e';
       ctx.fillRect(20 * TILE + 3, matY + 2, 2 * TILE - 6, 7);
       drawAgyMatEmblem(ctx, 21 * TILE, matY + 5);
+    } else if (this.provider === 'opencode') {
+      ctx.fillStyle = '#241a3c';
+      ctx.fillRect(20 * TILE + 1, matY, 2 * TILE - 2, 11);
+      ctx.fillStyle = '#3a2b5e';
+      ctx.fillRect(20 * TILE + 3, matY + 2, 2 * TILE - 6, 7);
+      drawOpencodeMatEmblem(ctx, 21 * TILE, matY + 5);
     } else {
       ctx.fillStyle = '#3b2b20';
       ctx.fillRect(20 * TILE + 1, matY, 2 * TILE - 2, 11);
@@ -581,22 +1066,27 @@ export class OfficeRenderer {
   }
 
   drawOuterWalls(ctx, t) {
-    // Cozy studio back walls: aged Akihabara apartment wallpaper (Future Gadget Lab), sage plaster (Library), charcoal brick (Build Bench)
+    const { cols, worldW, worldH } = getMapBounds();
+    // Cozy studio back walls: aged Akihabara apartment wallpaper (Lab), sage plaster (Library), charcoal brick (Build Bench), deep plum velvet (Bar)
     ctx.fillStyle = '#635645';
     ctx.fillRect(0, 0, 13 * TILE, 3 * TILE);
     ctx.fillStyle = '#3e3d35';
     ctx.fillRect(13 * TILE, 0, 9 * TILE, 3 * TILE);
     ctx.fillStyle = '#332b36';
-    ctx.fillRect(22 * TILE, 0, (COLS - 22) * TILE, 3 * TILE);
+    ctx.fillRect(22 * TILE, 0, Math.min(cols - 22, 13) * TILE, 3 * TILE);
+    if (cols > 35) {
+      ctx.fillStyle = '#291324';
+      ctx.fillRect(35 * TILE, 0, (cols - 35) * TILE, 3 * TILE);
+    }
 
-    // Subtle aged apartment wall seam stripes in Future Gadget Lab + brick patches in right wings
+    // Subtle aged apartment wall seam stripes in Wing 1 + brick patches in right wings
     ctx.fillStyle = 'rgba(255, 232, 195, 0.06)';
     for (let lx = 24; lx < 13 * TILE; lx += 16) {
       ctx.fillRect(lx, 2, 1, 31);
     }
     ctx.fillStyle = 'rgba(255, 200, 150, 0.06)';
     for (let by = 6; by < 30; by += 6) {
-      for (let bx = 13 * TILE + 8 + ((by / 6) % 2) * 8; bx < WORLD_W - 20; bx += 18) {
+      for (let bx = 13 * TILE + 8 + ((by / 6) % 2) * 8; bx < worldW - 20; bx += 18) {
         ctx.fillRect(bx, by, 10, 3);
       }
     }
@@ -605,75 +1095,88 @@ export class OfficeRenderer {
     ctx.fillStyle = '#734f32';
     ctx.fillRect(0, 34, 22 * TILE, 14);
     ctx.fillStyle = '#52382e';
-    ctx.fillRect(22 * TILE, 34, (COLS - 22) * TILE, 14);
+    ctx.fillRect(22 * TILE, 34, Math.min(cols - 22, 13) * TILE, 14);
+    if (cols > 35) {
+      ctx.fillStyle = '#471a33';
+      ctx.fillRect(35 * TILE, 34, (cols - 35) * TILE, 14);
+    }
     ctx.fillStyle = '#8f5d3c';
-    ctx.fillRect(0, 33, WORLD_W, 2);
-    for (let wx = 16; wx < WORLD_W - 16; wx += 16) {
+    ctx.fillRect(0, 33, worldW, 2);
+    for (let wx = 16; wx < worldW - 16; wx += 16) {
       ctx.fillStyle = 'rgba(20, 10, 6, 0.25)';
       ctx.fillRect(wx, 35, 1, 11);
     }
     ctx.fillStyle = '#171324';
-    ctx.fillRect(0, 46, WORLD_W, 2);
+    ctx.fillRect(0, 46, worldW, 2);
 
     // Outer perimeter timber walls (left, right, bottom except foyer doorway x=20..21)
     ctx.fillStyle = '#24191e';
-    ctx.fillRect(0, 0, TILE, WORLD_H);
-    ctx.fillRect(WORLD_W - TILE, 0, TILE, WORLD_H);
-    ctx.fillRect(0, WORLD_H - TILE, 20 * TILE, TILE);
-    ctx.fillRect(22 * TILE, WORLD_H - TILE, WORLD_W - 22 * TILE, TILE);
+    ctx.fillRect(0, 0, TILE, worldH);
+    ctx.fillRect(worldW - TILE, 0, TILE, worldH);
+    ctx.fillRect(0, worldH - TILE, 20 * TILE, TILE);
+    ctx.fillRect(22 * TILE, worldH - TILE, worldW - 22 * TILE, TILE);
     // Warm wooden top bevel along bottom perimeter wall
     ctx.fillStyle = '#5e4032';
-    ctx.fillRect(TILE, WORLD_H - TILE, 19 * TILE, 2);
-    ctx.fillRect(22 * TILE, WORLD_H - TILE, WORLD_W - 23 * TILE, 2);
+    ctx.fillRect(TILE, worldH - TILE, 19 * TILE, 2);
+    ctx.fillRect(22 * TILE, worldH - TILE, worldW - 23 * TILE, 2);
     ctx.fillStyle = '#171324';
-    ctx.fillRect(TILE, WORLD_H - TILE - 1, 19 * TILE, 1);
-    ctx.fillRect(22 * TILE, WORLD_H - TILE - 1, WORLD_W - 23 * TILE, 1);
+    ctx.fillRect(TILE, worldH - TILE - 1, 19 * TILE, 1);
+    ctx.fillRect(22 * TILE, worldH - TILE - 1, worldW - 23 * TILE, 1);
 
     // Warm glass entrance sliding door frame
     ctx.fillStyle = '#ffbd59';
-    ctx.fillRect(20 * TILE, WORLD_H - 8, 2 * TILE, 2);
+    ctx.fillRect(20 * TILE, worldH - 8, 2 * TILE, 2);
     ctx.fillStyle = '#171324';
-    ctx.fillRect(20 * TILE - 2, WORLD_H - TILE, 2, TILE);
-    ctx.fillRect(22 * TILE, WORLD_H - TILE, 2, TILE);
+    ctx.fillRect(20 * TILE - 2, worldH - TILE, 2, TILE);
+    ctx.fillRect(22 * TILE, worldH - TILE, 2, TILE);
 
-    // Akihabara Front Window in Future Gadget Lab (open-source LimeZu curtained window!)
-    const labWin = getAsset(this.worldline === 'sg0' ? 'lab_window_sg0' : 'lab_window_sg');
-    if (labWin) {
-      ctx.drawImage(labWin, 1 * TILE + 6, 4, 48, 32);
-      if (this.worldline === 'sg0') {
-        // Gentle winter snow particles drifting past the curtained window in Steins;Gate 0!
-        ctx.fillStyle = 'rgba(235, 245, 255, 0.85)';
-        for (let i = 0; i < 10; i++) {
-          const sx = 1 * TILE + 18 + ((i * 7 + Math.floor(t * 4)) % 22);
-          const sy = 9 + ((i * 5 + Math.floor(t * (9 + (i % 3) * 3))) % 18);
-          ctx.fillRect(sx, sy, 1, 1);
+    if (this.steinsGateEnabled) {
+      // Akihabara Front Window in Future Gadget Lab (center-left back wall between Dev Room fan & Living Area whiteboard)
+      const labWin = getAsset(this.worldline === 'sg0' ? 'lab_window_sg0' : 'lab_window_sg');
+      if (labWin) {
+        ctx.drawImage(labWin, 3 * TILE + 2, 4, 46, 32);
+        if (this.worldline === 'sg0') {
+          // Gentle winter snow particles drifting past the curtained window in Steins;Gate 0!
+          ctx.fillStyle = 'rgba(235, 245, 255, 0.85)';
+          for (let i = 0; i < 10; i++) {
+            const sx = 3 * TILE + 12 + ((i * 7 + Math.floor(t * 4)) % 24);
+            const sy = 9 + ((i * 5 + Math.floor(t * (9 + (i % 3) * 3))) % 18);
+            ctx.fillRect(sx, sy, 1, 1);
+          }
         }
+      } else {
+        this.drawWindow(ctx, 3 * TILE + 2, 6, 3 * TILE - 2, 24, t, true);
       }
     } else {
-      this.drawWindow(ctx, 1 * TILE + 6, 6, 3 * TILE + 6, 24, t, true);
-    }
-    // Framed open-source lab wall artwork above Daru's hacking station
-    const labPoster = getAsset('painting_small_2');
-    if (labPoster) {
-      ctx.drawImage(labPoster, 10 * TILE + 14, 8);
+      // Normal Office Architect Suite: bright studio window + framed artwork + cozy hanging plant
+      this.drawWindow(ctx, 1 * TILE + 12, 6, 3 * TILE, 24, t, false);
+      const art = getAsset('painting_small_2');
+      if (art) ctx.drawImage(art, 10 * TILE + 10, 8);
     }
     // Framed Provider HQ Wall Logo Emblem in Library Nook!
     if (this.provider === 'agy') {
       drawAgyLogoPlaque(ctx, 13 * TILE + 14, 8, t);
+    } else if (this.provider === 'opencode') {
+      drawOpencodeLogoPlaque(ctx, 13 * TILE + 14, 8, t);
     } else {
       drawClawdLogoPlaque(ctx, 13 * TILE + 14, 8, t);
     }
     // Real-time Wall Clock in Library Nook
     this.drawClock(ctx, 20 * TILE + 10, 18);
-    // Cozy Hanging Trailing Plants along the back studio wall (right wings)
+    // Cozy Hanging Trailing Plants along the back studio wall
     const hangPlant = getAsset('plant_hanging');
     if (hangPlant) {
+      if (!this.steinsGateEnabled) ctx.drawImage(hangPlant, 1 * TILE + 2, 4);
       ctx.drawImage(hangPlant, 22 * TILE + 14, 4);
       ctx.drawImage(hangPlant, 31 * TILE + 4, 4);
       ctx.drawImage(hangPlant, 33 * TILE + 6, 4);
     }
-    // Twinkling Warm String Fairy Lights draped along Library & Build Bench (keeps Future Gadget Lab authentic!)
-    this.drawFairyLights(ctx, 13 * TILE + 8, 4, WORLD_W - 13 * TILE - 24, t);
+    // Twinkling Warm String Fairy Lights draped along the back studio wall
+    if (this.steinsGateEnabled) {
+      this.drawFairyLights(ctx, 13 * TILE + 8, 4, WORLD_W - 13 * TILE - 24, t);
+    } else {
+      this.drawFairyLights(ctx, 1 * TILE + 8, 4, WORLD_W - 2 * TILE - 16, t);
+    }
   }
 
   drawFairyLights(ctx, x0, y0, width, t) {
@@ -905,13 +1408,14 @@ export class OfficeRenderer {
       ctx.restore();
     }
 
+    const { worldW, worldH } = getMapBounds();
     if (this.theme === 'night') {
       // Cozy lo-fi midnight-plum ambiance (warm, never sterile blue)
       ctx.fillStyle = 'rgba(28, 16, 26, 0.24)';
-      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+      ctx.fillRect(0, 0, worldW, worldH);
     } else if (this.theme === 'sunset') {
       ctx.fillStyle = 'rgba(82, 34, 36, 0.15)';
-      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+      ctx.fillRect(0, 0, worldW, worldH);
     }
 
     ctx.save();
@@ -919,7 +1423,7 @@ export class OfficeRenderer {
 
     // Warm cozy studio pendant & desk lamp light pools!
     const warmth = this.theme === 'day' ? 0.55 : 1.0;
-    const isZero = this.worldline === 'sg0';
+    const isZero = this.steinsGateEnabled && this.worldline === 'sg0';
     if (isZero) {
       // Cool melancholic winter Beta-worldline wash strictly inside the Future Gadget Lab
       ctx.save();
@@ -928,11 +1432,19 @@ export class OfficeRenderer {
       ctx.fillRect(1 * TILE, 3 * TILE, 12 * TILE, 7 * TILE);
       ctx.restore();
     }
+    const wing1Lights = this.steinsGateEnabled
+      ? [
+          { x: 112, y: 88,  r: 34, c: isZero ? `rgba(255, 76, 68, ${(0.24 + Math.sin(t * 5) * 0.03) * warmth})` : `rgba(255, 148, 60, ${(0.22 + Math.sin(t * 5) * 0.02) * warmth})` },
+          { x: 88,  y: 122, r: this.phoneWaveBurst > 0 ? 64 : 44, c: isZero ? `rgba(110, 125, 165, ${0.10 * warmth})` : (this.phoneWaveBurst > 0 ? `rgba(105, 255, 190, 0.36)` : `rgba(88, 232, 148, ${(0.16 + Math.sin(t * 4) * 0.03) * warmth})`) },
+          { x: 168, y: 122, r: 42, c: `rgba(110, 220, 170, ${0.15 * warmth})` },
+          { x: 42,  y: 122, r: 48, c: isZero ? `rgba(255, 86, 98, ${(0.24 + Math.sin(t * 3.5) * 0.03) * warmth})` : `rgba(255, 206, 120, ${0.22 * warmth})` },
+        ]
+      : [
+          { x: 64,  y: 108, r: 52, c: `rgba(255, 204, 122, ${0.20 * warmth})` }, // Executive desk warm banker's lamp
+          { x: 138, y: 108, r: 48, c: `rgba(145, 212, 255, ${0.14 * warmth})` }, // Blueprint drafting table light
+        ];
     const roomLights = [
-      { x: 40,  y: 88,  r: 42, c: isZero ? `rgba(255, 76, 68, ${(0.24 + Math.sin(t * 5) * 0.03) * warmth})` : `rgba(255, 148, 60, ${(0.22 + Math.sin(t * 5) * 0.02) * warmth})` },  // Divergence Meter glow
-      { x: 112, y: 80,  r: this.phoneWaveBurst > 0 ? 64 : 44, c: isZero ? `rgba(110, 125, 165, ${0.10 * warmth})` : (this.phoneWaveBurst > 0 ? `rgba(105, 255, 190, 0.36)` : `rgba(88, 232, 148, ${(0.16 + Math.sin(t * 4) * 0.03) * warmth})`) }, // PhoneWave glow
-      { x: 184, y: 74,  r: 42, c: `rgba(110, 220, 170, ${0.15 * warmth})` },                             // Daru's X68000 SERN terminal glow
-      { x: 64,  y: 126, r: 48, c: isZero ? `rgba(255, 86, 98, ${(0.24 + Math.sin(t * 3.5) * 0.03) * warmth})` : `rgba(255, 198, 108, ${0.20 * warmth})` }, // Kurisu desk / Amadeus crimson glow
+      ...wing1Lights,
       { x: 280, y: 112, r: 48, c: `rgba(255, 210, 135, ${0.16 * warmth})` },                             // Library Nook reading lamp
       { x: 424, y: 104, r: 52, c: `rgba(255, 168, 96, ${0.18 * warmth})` },                              // Build Bench amber lamp
       { x: 92,  y: 235, r: 60, c: `rgba(255, 186, 112, ${0.19 * warmth})` },                             // Indie Studio warm desk lamps
@@ -941,6 +1453,12 @@ export class OfficeRenderer {
       { x: 492, y: 234, r: 46, c: `rgba(255, 107, 157, ${(0.18 + Math.sin(t * 3.1) * 0.03) * warmth})` }, // Retro Arcade neon crimson/pink glow
       { x: 536, y: 236, r: 44, c: `rgba(92, 225, 230, ${(0.16 + Math.cos(t * 2.8) * 0.03) * warmth})` },  // Retro Arcade neon cyan glow
       { x: 520, y: 292, r: 36, c: `rgba(92, 225, 230, ${(0.18 + Math.sin(t * 3) * 0.03) * warmth})` },   // Cafe Lounge Fish Tank glow
+      ...(this.femmeBarEnabled ? [
+        { x: 648, y: 92,  r: 72, c: `rgba(255, 110, 199, ${(0.24 + Math.sin(t * 3.4) * 0.04) * warmth})` }, // Reflux Bar neon pink glow
+        { x: 616, y: 238, r: 52, c: `rgba(255, 184, 108, ${(0.20 + Math.sin(t * 5.2) * 0.03) * warmth})` }, // Left VIP Booth candlelight
+        { x: 700, y: 224, r: 50, c: `rgba(200, 130, 255, ${(0.20 + Math.cos(t * 3.1) * 0.04) * warmth})` }, // Jukebox neon glow
+        { x: 680, y: 300, r: 52, c: `rgba(255, 120, 185, ${(0.18 + Math.sin(t * 4.5) * 0.03) * warmth})` }, // Lower VIP Booth glow
+      ] : []),
     ];
 
     for (const l of roomLights) {
@@ -975,51 +1493,292 @@ export class OfficeRenderer {
     ctx.restore();
   }
 
-  // Crisp HiDPI Room Name Plaques (one per wing, colored by role!)
-  drawRoomPlaques(ctx) {
-    const s = this.scale;
-    const fontPx = Math.max(9, Math.round(4.6 * s));
+  // Crisp HiDPI Room Name Plaques (one per wing, colored by role, clickable to zoom!)
+  drawRoomPlaques(ctx, hoveredPlaqueId = null) {
+    this.plaqueRects = [];
+    const uiScale = this.scale * (1 + (this.camera.zoom - 1) * 0.25);
+    const fontPx = Math.max(9, Math.round(4.6 * uiScale));
     ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
     ctx.textBaseline = 'middle';
 
     for (const room of ROOMS) {
       if (room.id === 'foyer') continue;
-      const isLab = room.id === 'architect';
-      const isZero = this.worldline === 'sg0';
-      const label = isLab
+      const isLab = room.id === 'architect' && this.steinsGateEnabled;
+      const isZero = this.steinsGateEnabled && this.worldline === 'sg0';
+      const isFocused = this.camera.roomId === room.id && this.camera.zoom > 1.08;
+      const isHovered = hoveredPlaqueId === room.id;
+      const baseLabel = isLab
         ? (isZero ? 'FUTURE GADGET LAB 0 · 1.130205 β' : 'FUTURE GADGET LAB · 1.048596')
         : room.label;
+      const zoomTag = isFocused ? ' [-]' : (isHovered ? ' [+]' : '');
+      const label = `${baseLabel}${zoomTag}`;
       const accent = isLab && isZero ? '#ff6464' : room.accent;
       const padX = 5;
       const w = Math.ceil(ctx.measureText(label).width) + padX * 2;
       const h = fontPx + 4;
-      const rx = Math.round((room.x + 0.25) * TILE * s);
-      // Place top-row room plaques cleanly along the top corridor wall, bottom-row along bottom room top edge
-      const ry = room.y < 10
-        ? Math.round((room.y * TILE + 1) * s)
-        : Math.round(((room.y + room.h) * TILE - 11) * s);
+      const worldX = (room.x + 0.25) * TILE;
+      const worldY = room.y < 10
+        ? (room.y * TILE + 1)
+        : ((room.y + room.h) * TILE - 11);
+      const pos = this.worldToScreen(worldX, worldY);
+      const rx = Math.round(pos.x);
+      const ry = Math.round(pos.y);
 
-      ctx.fillStyle = 'rgba(14, 12, 24, 0.86)';
+      if (rx + w < -8 || rx > this.cssW + 8 || ry + h < -8 || ry > this.cssH + 8) continue;
+
+      this.plaqueRects.push({ id: room.id, label: baseLabel, x: rx, y: ry, w, h });
+
+      ctx.fillStyle = isHovered || isFocused ? 'rgba(26, 20, 38, 0.96)' : 'rgba(14, 12, 24, 0.86)';
       ctx.fillRect(rx - 1, ry - 1, w + 2, h + 2);
+      if (isHovered || isFocused) {
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(rx - 1.5, ry - 1.5, w + 3, h + 3);
+      }
       ctx.fillStyle = accent;
       ctx.fillRect(rx - 1, ry - 1, 3, h + 2); // role accent bar on left
-      ctx.fillStyle = accent;
+      ctx.fillStyle = isHovered || isFocused ? '#fff6e6' : accent;
       ctx.fillText(label, rx + padX + 1, Math.round(ry + h / 2) + 0.5);
     }
   }
 
+  drawDoor(ctx, door, st, t, isHovered = false) {
+    const x = door.x * TILE;
+    const y = door.y * TILE;
+    const w = door.w * TILE;
+    const h = door.h * TILE;
+    // Cubic smoothstep for weighted mechanical glide
+    const raw = Math.max(0, Math.min(1, st ? st.open : 0));
+    const eased = raw * raw * (3 - 2 * raw);
+    const moving = raw > 0.02 && raw < 0.98;
+
+    const palettes = {
+      lab:      { frame: '#2a2229', wood: '#5e4033', trim: '#c78c4e', glass: '#93c8d4', shine: '#e0f7ff', handle: '#ffd06b', led: '#ff944d' },
+      wood:     { frame: '#261a16', wood: '#6e452d', trim: '#a66f46', glass: '#c9a679', shine: '#ffebc7', handle: '#e8c47a', led: '#7bd389' },
+      tech:     { frame: '#161b26', wood: '#323c52', trim: '#576887', glass: '#68b8c9', shine: '#c2f5ff', handle: '#84e8ff', led: '#5ce1e6' },
+      glass:    { frame: '#1b1d2b', wood: '#3b3554', trim: '#6e6596', glass: '#74d1a7', shine: '#d4ffea', handle: '#8ee6a8', led: '#64e38c' },
+      cafe:     { frame: '#241819', wood: '#694032', trim: '#b37a52', glass: '#dba874', shine: '#fff0d1', handle: '#ffcf7d', led: '#ffbd59' },
+      entrance: { frame: '#141926', wood: '#2d3b54', trim: '#5c82ad', glass: '#72d8e8', shine: '#d9fbff', handle: '#a8f4ff', led: '#5ce1e6' },
+      bar:      { frame: '#240f1c', wood: '#591837', trim: '#d9a441', glass: '#a8366c', shine: '#ff96cf', handle: '#ffd97d', led: '#ff6ec7' },
+    };
+    const pal = palettes[door.style] || palettes.wood;
+    const ledColor = moving
+      ? (Math.floor(t * 10) % 2 === 0 ? '#ffe066' : pal.led)
+      : raw > 0.5
+        ? '#64e38c'
+        : pal.led;
+
+    if (door.orient === 'h') {
+      // Floor metallic threshold strip
+      ctx.fillStyle = 'rgba(12, 8, 14, 0.45)';
+      ctx.fillRect(x, y + h - 3, w, 3);
+      ctx.fillStyle = '#3a3240';
+      ctx.fillRect(x + 1, y + h - 2, w - 2, 1);
+
+      // Overhead sliding track rail + side jamb pillars
+      ctx.fillStyle = '#120e17';
+      ctx.fillRect(x - 1, y + 1, w + 2, 3);
+      ctx.fillStyle = pal.trim;
+      ctx.fillRect(x, y + 2, w, 1);
+
+      // Motion sensor LED module centered on rail
+      ctx.fillStyle = '#120e17';
+      ctx.fillRect(x + Math.floor(w / 2) - 4, y + 1, 8, 3);
+      ctx.fillStyle = ledColor;
+      ctx.fillRect(x + Math.floor(w / 2) - 2, y + 2, 4, 1);
+
+      // Left & right sliding door leaves clipped cleanly inside the doorway opening
+      const halfW = w / 2;
+      const slide = eased * (halfW - 4);
+      const leafW = Math.max(4, Math.ceil(halfW - slide));
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y + 2, w, h - 2);
+      ctx.clip();
+
+      const drawLeaf = (lx, lw, isLeft) => {
+        if (lw <= 0) return;
+        // Soft drop shadow on floor
+        ctx.fillStyle = 'rgba(10, 6, 14, 0.35)';
+        ctx.fillRect(lx, y + h - 2, lw, 2);
+        // Outer dark border
+        ctx.fillStyle = pal.frame;
+        ctx.fillRect(lx, y + 3, lw, h - 5);
+        // Wood/metal kickplate bottom & inner stile frame
+        ctx.fillStyle = pal.wood;
+        ctx.fillRect(lx + 1, y + 4, Math.max(0, lw - 2), h - 7);
+        // Top highlight trim
+        ctx.fillStyle = pal.trim;
+        ctx.fillRect(lx + 1, y + 4, Math.max(0, lw - 2), 1);
+        // Translucent glazed window pane
+        if (lw >= 6) {
+          ctx.save();
+          ctx.globalAlpha = 0.72;
+          ctx.fillStyle = pal.glass;
+          ctx.fillRect(lx + 2, y + 5, lw - 4, 5);
+          ctx.globalAlpha = 0.55;
+          ctx.fillStyle = pal.shine;
+          ctx.fillRect(lx + 3, y + 6, Math.max(1, lw - 8), 1);
+          ctx.restore();
+        }
+        // Brass/chrome vertical pull handle near center seam
+        const hx = isLeft ? lx + lw - 3 : lx + 2;
+        if (hx >= lx + 1 && hx <= lx + lw - 2) {
+          ctx.fillStyle = pal.handle;
+          ctx.fillRect(hx, y + 8, 1, 4);
+        }
+      };
+
+      drawLeaf(x, leafW, true);
+      drawLeaf(x + w - leafW, leafW, false);
+      ctx.restore();
+
+      // Side door jamb posts framing the track
+      ctx.fillStyle = '#120e17';
+      ctx.fillRect(x - 1, y + 2, 3, h - 3);
+      ctx.fillRect(x + w - 2, y + 2, 3, h - 3);
+      ctx.fillStyle = pal.trim;
+      ctx.fillRect(x, y + 3, 1, h - 5);
+      ctx.fillRect(x + w - 1, y + 3, 1, h - 5);
+
+      if (isHovered) {
+        ctx.save();
+        ctx.strokeStyle = door.accent || '#ffbd59';
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = 0.75 + Math.sin(t * 7) * 0.2;
+        ctx.strokeRect(x + 0.5, y + 2.5, w - 1, h - 4);
+        ctx.restore();
+      }
+      return;
+    }
+
+    // --- VERTICAL DOORS ---
+    if (door.style === 'bar') {
+      // Femme Soule's Bar: ornate burgundy & gold speakeasy swinging door at (35, 11)!
+      // Warm neon-pink floor spill widens smoothly as the bar door swings open
+      if (eased > 0.04) {
+        ctx.save();
+        ctx.globalAlpha = 0.16 * eased;
+        ctx.fillStyle = '#ff6ec7';
+        ctx.fillRect(x - 6 * eased, y + 2, 16 + 10 * eased, h - 4);
+        ctx.restore();
+      }
+
+      // Top & bottom brass jamb posts
+      ctx.fillStyle = '#140912';
+      ctx.fillRect(x + 4, y - 1, 8, 3);
+      ctx.fillRect(x + 4, y + h - 2, 8, 3);
+      ctx.fillStyle = pal.trim;
+      ctx.fillRect(x + 5, y, 6, 1);
+      ctx.fillRect(x + 5, y + h - 1, 6, 1);
+
+      // Swinging mahogany & gold door leaf hinged at top jamb (x+7, y+1), swinging right into the bar!
+      const angle = eased * (Math.PI * 0.46); // 0 -> ~83 deg open into the bar
+      const leafLen = h - 3;
+      ctx.save();
+      ctx.translate(x + 8, y + 1);
+      ctx.rotate(-angle);
+      // Drop shadow
+      ctx.fillStyle = 'rgba(10, 4, 12, 0.45)';
+      ctx.fillRect(-2, 1, 5, leafLen);
+      // Mahogany door body + gold border & brass push plate
+      ctx.fillStyle = pal.frame;
+      ctx.fillRect(-3, 0, 6, leafLen);
+      ctx.fillStyle = pal.wood;
+      ctx.fillRect(-2, 1, 4, leafLen - 2);
+      ctx.fillStyle = pal.trim;
+      ctx.fillRect(-1, 2, 2, leafLen - 4);
+      // Glowing neon-pink etched glass inset & brass knob
+      ctx.fillStyle = pal.glass;
+      ctx.fillRect(-1, 3, 2, 4);
+      ctx.fillStyle = pal.handle;
+      ctx.fillRect(-2, leafLen - 4, 4, 2);
+      ctx.restore();
+
+      // Tiny overhead speakeasy status lamp
+      ctx.fillStyle = ledColor;
+      ctx.fillRect(x + 7, y, 2, 1);
+    } else {
+      // Vertical double sliding cafe/office doors (e.g. Cafe West entrance x=22, y=15..17)
+      const halfH = h / 2;
+      const slide = eased * (halfH - 4);
+      const leafH = Math.max(4, Math.ceil(halfH - slide));
+
+      // Floor track groove
+      ctx.fillStyle = 'rgba(12, 8, 14, 0.4)';
+      ctx.fillRect(x + 6, y, 4, h);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x + 3, y, 10, h);
+      ctx.clip();
+
+      const drawVLeaf = (ly, lh, isTop) => {
+        if (lh <= 0) return;
+        ctx.fillStyle = pal.frame;
+        ctx.fillRect(x + 4, ly, 8, lh);
+        ctx.fillStyle = pal.wood;
+        ctx.fillRect(x + 5, ly + 1, 6, Math.max(0, lh - 2));
+        if (lh >= 6) {
+          ctx.save();
+          ctx.globalAlpha = 0.72;
+          ctx.fillStyle = pal.glass;
+          ctx.fillRect(x + 6, ly + 2, 4, lh - 4);
+          ctx.restore();
+        }
+        const hy = isTop ? ly + lh - 3 : ly + 2;
+        ctx.fillStyle = pal.handle;
+        ctx.fillRect(x + 5, hy, 2, 1);
+      };
+
+      drawVLeaf(y, leafH, true);
+      drawVLeaf(y + h - leafH, leafH, false);
+      ctx.restore();
+
+      // Top & bottom jamb posts + LED
+      ctx.fillStyle = '#120e17';
+      ctx.fillRect(x + 3, y - 1, 10, 3);
+      ctx.fillRect(x + 3, y + h - 2, 10, 3);
+      ctx.fillStyle = pal.trim;
+      ctx.fillRect(x + 4, y, 8, 1);
+      ctx.fillRect(x + 4, y + h - 1, 8, 1);
+      ctx.fillStyle = ledColor;
+      ctx.fillRect(x + 7, y, 2, 1);
+    }
+
+    if (isHovered) {
+      ctx.save();
+      ctx.strokeStyle = door.accent || '#ffbd59';
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.75 + Math.sin(t * 7) * 0.2;
+      ctx.strokeRect(x + 2.5, y + 0.5, w - 5, h - 1);
+      ctx.restore();
+    }
+  }
+
+  drawDoorTooltip(ctx, door) {
+    const st = this.getDoorState(door.id);
+    const stateLabel = st.open >= 0.5 ? 'OPEN · CLICK TO CLOSE' : 'CLOSED · CLICK TO OPEN';
+    this.drawLabPropTooltip(ctx, {
+      ...door,
+      label: `${door.label} DOOR · ${stateLabel}`,
+    });
+  }
+
   drawLabPropTooltip(ctx, prop) {
-    const s = this.scale;
-    const fontPx = Math.max(10, Math.round(5.2 * s));
+    const uiScale = this.scale * (1 + (this.camera.zoom - 1) * 0.22);
+    const fontPx = Math.max(10, Math.round(5.2 * uiScale));
     ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
     ctx.textBaseline = 'middle';
     const label = prop.label;
     const padX = 8;
     const bw = Math.ceil(ctx.measureText(label).width) + padX * 2;
     const bh = fontPx + 8;
-    const cx = Math.round((prop.x + prop.w / 2) * TILE * s);
+    const pt = this.worldToScreen((prop.x + prop.w / 2) * TILE, prop.y * TILE);
+    const cx = Math.round(pt.x);
     const bx = Math.max(6, Math.min(this.cssW - bw - 6, Math.round(cx - bw / 2)));
-    const by = Math.max(6, Math.round(prop.y * TILE * s) - bh - 6);
+    const by = Math.max(6, Math.round(pt.y) - bh - 6);
     const accent = prop.accent || (this.worldline === 'sg0' ? '#ff6b6b' : '#ff9c42');
 
     ctx.fillStyle = 'rgba(8, 6, 16, 0.85)';
@@ -1095,8 +1854,8 @@ export class OfficeRenderer {
 
   drawFishTankTooltip(ctx, fishCount) {
     const tank = FURNITURE.find((f) => f.type === 'fish_tank') || { x: 31, y: 17, w: 3, h: 2 };
-    const s = this.scale;
-    const fontPx = Math.max(10, Math.round(5.4 * s));
+    const uiScale = this.scale * (1 + (this.camera.zoom - 1) * 0.22);
+    const fontPx = Math.max(10, Math.round(5.4 * uiScale));
     ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
     ctx.textBaseline = 'middle';
     const label = `FISH TANK (${fishCount}) · CLICK`;
@@ -1104,9 +1863,10 @@ export class OfficeRenderer {
     const iconW = Math.max(10, Math.round(fontPx * 1.0));
     const bw = Math.ceil(ctx.measureText(label).width) + padX * 2 + iconW + 5;
     const bh = fontPx + 8;
-    const cx = Math.round((tank.x + tank.w / 2) * TILE * s);
+    const pt = this.worldToScreen((tank.x + tank.w / 2) * TILE, tank.y * TILE);
+    const cx = Math.round(pt.x);
     const bx = Math.max(6, Math.min(this.cssW - bw - 6, Math.round(cx - bw / 2)));
-    const by = Math.round(tank.y * TILE * s) - bh - 8;
+    const by = Math.max(6, Math.round(pt.y) - bh - 8);
 
     ctx.fillStyle = 'rgba(8, 6, 16, 0.78)';
     ctx.fillRect(bx - 1, by + 1, bw + 4, bh + 3);
@@ -1133,8 +1893,8 @@ export class OfficeRenderer {
   }
 
   drawArcadeTooltip(ctx, arcade) {
-    const s = this.scale;
-    const fontPx = Math.max(10, Math.round(5.4 * s));
+    const uiScale = this.scale * (1 + (this.camera.zoom - 1) * 0.22);
+    const fontPx = Math.max(10, Math.round(5.4 * uiScale));
     ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
     ctx.textBaseline = 'middle';
     const label = `${arcade.label || 'RETRO ARCADE'} · PLAY`;
@@ -1142,12 +1902,21 @@ export class OfficeRenderer {
     const iconW = Math.max(10, Math.round(fontPx * 1.0));
     const bw = Math.ceil(ctx.measureText(label).width) + padX * 2 + iconW + 5;
     const bh = fontPx + 8;
-    const cx = Math.round((arcade.x + arcade.w / 2) * TILE * s);
+    const pt = this.worldToScreen((arcade.x + arcade.w / 2) * TILE, arcade.y * TILE);
+    const cx = Math.round(pt.x);
     const bx = Math.max(6, Math.min(this.cssW - bw - 6, Math.round(cx - bw / 2)));
-    const by = Math.round(arcade.y * TILE * s) - bh - 10;
+    const by = Math.max(6, Math.round(pt.y) - bh - 10);
 
-    const accent = arcade.cabinetStyle === 'snake' ? '#64e38c' : '#5ce1e6';
-    const bg = arcade.cabinetStyle === 'snake' ? '#123626' : '#221542';
+    const accent = arcade.cabinetStyle === 'pokemon'
+      ? '#ff6b6b'
+      : arcade.cabinetStyle === 'snake'
+        ? '#64e38c'
+        : '#5ce1e6';
+    const bg = arcade.cabinetStyle === 'pokemon'
+      ? '#3d141c'
+      : arcade.cabinetStyle === 'snake'
+        ? '#123626'
+        : '#221542';
 
     ctx.fillStyle = 'rgba(8, 6, 16, 0.8)';
     ctx.fillRect(bx - 1, by + 1, bw + 4, bh + 3);
@@ -1156,30 +1925,46 @@ export class OfficeRenderer {
     ctx.fillStyle = bg;
     ctx.fillRect(bx, by, bw, bh);
 
-    // Crisp mini pixel joystick icon inside tooltip
+    // Crisp mini pixel joystick / Pokéball icon inside tooltip
     const u = Math.max(1, Math.round(iconW / 8));
     const ix = bx + padX;
     const iy = Math.round(by + (bh - 6 * u) / 2);
-    ctx.fillStyle = '#ffbe55';
-    ctx.fillRect(ix + 2 * u, iy, 3 * u, 3 * u);
-    ctx.fillStyle = '#d8d2eb';
-    ctx.fillRect(ix + 3 * u, iy + 3 * u, u, 2 * u);
-    ctx.fillStyle = accent;
-    ctx.fillRect(ix + u, iy + 5 * u, 6 * u, u);
+    if (arcade.cabinetStyle === 'pokemon') {
+      ctx.fillStyle = '#ff4d4d';
+      ctx.fillRect(ix + u, iy, 6 * u, 3 * u);
+      ctx.fillStyle = '#f7f3eb';
+      ctx.fillRect(ix + u, iy + 3 * u, 6 * u, 3 * u);
+      ctx.fillStyle = '#171324';
+      ctx.fillRect(ix + u, iy + 3 * u, 6 * u, u);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(ix + 3 * u, iy + 2 * u, 2 * u, 2 * u);
+    } else {
+      ctx.fillStyle = '#ffbe55';
+      ctx.fillRect(ix + 2 * u, iy, 3 * u, 3 * u);
+      ctx.fillStyle = '#d8d2eb';
+      ctx.fillRect(ix + 3 * u, iy + 3 * u, u, 2 * u);
+      ctx.fillStyle = accent;
+      ctx.fillRect(ix + u, iy + 5 * u, 6 * u, u);
+    }
 
     ctx.fillStyle = '#fff5e6';
     ctx.fillText(label, ix + iconW + 4, Math.round(by + bh / 2) + 0.5);
   }
 
   drawAgentHUD(ctx, ent, emphasize, t, placedBubbles = []) {
-    const s = this.scale;
+    const s = this.scale * (1 + (this.camera.zoom - 1) * 0.26);
     const activeSocial = ent.socialBubble && ent.socialBubble.until > t ? ent.socialBubble : null;
     const badge = activeSocial
       ? (SOCIAL_BUBBLE_STYLE[activeSocial.style] || SOCIAL_BUBBLE_STYLE.chat)
       : (STATUS_BADGE[ent.status] || STATUS_BADGE.idle);
-    const cx = Math.round(ent.x * s);
-    const footY = Math.round(ent.y * s);
-    const headY = Math.round((ent.y - 29) * s);
+    const footPt = this.worldToScreen(ent.x, ent.y);
+    const headPt = this.worldToScreen(ent.x, ent.y - 29);
+    const cx = Math.round(footPt.x);
+    const footY = Math.round(footPt.y);
+    const headY = Math.round(headPt.y);
+
+    // Skip agents completely outside zoomed camera viewport
+    if (cx < -60 || cx > this.cssW + 60 || footY < -40 || headY > this.cssH + 40) return;
 
     ctx.textBaseline = 'middle';
 
@@ -1193,11 +1978,11 @@ export class OfficeRenderer {
     const nx = Math.max(4, Math.min(this.cssW - nameW - 4, Math.round(cx - nameW / 2)));
     const ny = Math.round(footY + 4);
 
-    ctx.fillStyle = '#0d0b14';
+    ctx.fillStyle = ent.isVisitor ? (ent.visitorAccent || '#7ad4ff') : '#0d0b14';
     ctx.fillRect(nx - 1, ny - 1, nameW + 2, nameH + 2);
-    ctx.fillStyle = emphasize ? '#ffbe55' : 'rgba(20, 18, 32, 0.92)';
+    ctx.fillStyle = emphasize ? '#ffbe55' : (ent.isVisitor ? 'rgba(18, 32, 48, 0.95)' : 'rgba(20, 18, 32, 0.92)');
     ctx.fillRect(nx, ny, nameW, nameH);
-    ctx.fillStyle = emphasize ? '#14121f' : '#f7f3eb';
+    ctx.fillStyle = emphasize ? '#14121f' : (ent.isVisitor ? '#e8f8ff' : '#f7f3eb');
     ctx.fillText(nameStr, nx + namePadX, Math.round(ny + nameH / 2) + 0.5);
 
     // During a social dialogue, suppress the silent partner's status bubble (unless selected/hovered)
@@ -1446,16 +2231,18 @@ export class OfficeRenderer {
 
   drawPacketLabels(ctx, labels) {
     if (!labels || labels.length === 0) return;
-    const s = this.scale;
-    const fontPx = Math.max(9, Math.round(4.4 * s));
+    const uiScale = this.scale * (1 + (this.camera.zoom - 1) * 0.22);
+    const fontPx = Math.max(9, Math.round(4.4 * uiScale));
     ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
     ctx.textBaseline = 'middle';
     for (const item of labels) {
+      const pt = this.worldToScreen(item.x, item.y);
+      if (pt.x < -30 || pt.x > this.cssW + 30 || pt.y < -20 || pt.y > this.cssH + 20) continue;
       const pad = 4;
       const w = Math.ceil(ctx.measureText(item.label).width) + pad * 2;
       const h = fontPx + 4;
-      const rx = Math.round(item.x * s - w / 2);
-      const ry = Math.round(item.y * s - h / 2);
+      const rx = Math.round(pt.x - w / 2);
+      const ry = Math.round(pt.y - h / 2);
       ctx.fillStyle = item.border;
       ctx.fillRect(rx - 1, ry - 1, w + 2, h + 2);
       ctx.fillStyle = '#191422';
@@ -1466,8 +2253,8 @@ export class OfficeRenderer {
   }
 
   updateAndDrawParticles(ctx, dt, t = 0) {
-    const s = this.scale;
-    const fontPx = Math.max(11, Math.round(6.2 * s));
+    const uiScale = this.scale * (1 + (this.camera.zoom - 1) * 0.22);
+    const fontPx = Math.max(11, Math.round(6.2 * uiScale));
     ctx.font = `700 ${fontPx}px Consolas, "Courier New", monospace`;
     ctx.textBaseline = 'middle';
     for (let i = this.particles.length - 1; i >= 0; i--) {
@@ -1478,12 +2265,14 @@ export class OfficeRenderer {
         this.particles.splice(i, 1);
         continue;
       }
-      const pxX = Math.round(p.x * s);
-      const pxY = Math.round(p.y * s);
+      const pt = this.worldToScreen(p.x, p.y);
+      if (pt.x < -40 || pt.x > this.cssW + 40 || pt.y < -30 || pt.y > this.cssH + 30) continue;
+      const pxX = Math.round(pt.x);
+      const pxY = Math.round(pt.y);
       ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
       let textOffsetX = 0;
       if (p.icon) {
-        const u = Math.max(1, Math.round(s * 0.75));
+        const u = Math.max(1, Math.round(uiScale * 0.75));
         this.drawPixelEmote(ctx, pxX, pxY, p.icon, t, u);
         textOffsetX = 7 * u;
       }
@@ -1495,5 +2284,61 @@ export class OfficeRenderer {
       }
       ctx.globalAlpha = 1;
     }
+  }
+
+  drawVisitorBanner(ctx, dt) {
+    const b = this.visitorBanner;
+    if (!b) return;
+    b.life -= dt;
+    if (b.life <= 0) {
+      this.visitorBanner = null;
+      return;
+    }
+    const elapsed = b.maxLife - b.life;
+    const alpha = elapsed < 0.28
+      ? elapsed / 0.28
+      : b.life < 0.55
+        ? Math.max(0, b.life / 0.55)
+        : 1;
+    const slideOffset = elapsed < 0.28 ? Math.round((1 - elapsed / 0.28) * -18) : 0;
+
+    const s = this.scale;
+    const titlePx = Math.max(11, Math.round(6.2 * s));
+    const subPx = Math.max(10, Math.round(5.0 * s));
+    const headerText = `SPECIAL EVENT · ${b.labNo} · ${b.name.toUpperCase()} VISITING!`;
+    const subText = `"${b.line}"`;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 ${titlePx}px Consolas, "Courier New", monospace`;
+    const w1 = Math.ceil(ctx.measureText(headerText).width);
+    ctx.font = `700 ${subPx}px Consolas, "Courier New", monospace`;
+    const w2 = Math.ceil(ctx.measureText(subText).width);
+
+    const padX = 14;
+    const bw = Math.min(this.cssW - 24, Math.max(w1, w2) + padX * 2);
+    const bh = titlePx + subPx + 18;
+    const bx = Math.round((this.cssW - bw) / 2);
+    const by = Math.round(12 + slideOffset);
+    const accent = b.accent || '#7ad4ff';
+
+    ctx.fillStyle = 'rgba(8, 6, 16, 0.86)';
+    ctx.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
+    ctx.fillStyle = accent;
+    ctx.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+    ctx.fillStyle = '#151929';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = accent;
+    ctx.fillRect(bx, by, 4, bh);
+
+    ctx.font = `700 ${titlePx}px Consolas, "Courier New", monospace`;
+    ctx.fillStyle = accent;
+    ctx.fillText(headerText, bx + padX, by + Math.round(titlePx * 0.5) + 6);
+
+    ctx.font = `700 ${subPx}px Consolas, "Courier New", monospace`;
+    ctx.fillStyle = '#f7f3eb';
+    ctx.fillText(subText, bx + padX, by + titlePx + Math.round(subPx * 0.5) + 11);
+    ctx.restore();
   }
 }

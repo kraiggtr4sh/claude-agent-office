@@ -1,6 +1,6 @@
 // C:/Users/lamng/claude-agent-office/src/cli_runner.rs
 // Rust / src/cli_runner.rs / rustc 1.98+ / 64-bit / cross-platform
-// Built-in streaming AGY & Claude CLI runner using strict allow-listed native executables (no shell).
+// Built-in streaming AGY, Claude & OpenCode CLI runner using strict allow-listed native executables (no shell).
 
 use crate::state::SseMessage;
 use crate::util::{home_dir, now_ms, random_hex, resolve_safe_cwd, strip_ansi, truncate_chars};
@@ -61,6 +61,32 @@ fn resolve_binary(provider: &str) -> Option<PathBuf> {
                     home.join(".local").join("bin").join("claude"),
                     PathBuf::from("/usr/local/bin/claude"),
                     PathBuf::from("/opt/homebrew/bin/claude"),
+                ]
+            }
+        }
+        "opencode" => {
+            #[cfg(windows)]
+            {
+                vec![
+                    home.join("AppData")
+                        .join("Roaming")
+                        .join("npm")
+                        .join("node_modules")
+                        .join("@opencode")
+                        .join("cli")
+                        .join("bin")
+                        .join("opencode.exe"),
+                    home.join(".opencode").join("bin").join("opencode.exe"),
+                    home.join(".local").join("bin").join("opencode.exe"),
+                ]
+            }
+            #[cfg(not(windows))]
+            {
+                vec![
+                    home.join(".opencode").join("bin").join("opencode"),
+                    home.join(".local").join("bin").join("opencode"),
+                    PathBuf::from("/usr/local/bin/opencode"),
+                    PathBuf::from("/opt/homebrew/bin/opencode"),
                 ]
             }
         }
@@ -168,6 +194,7 @@ struct CliInner {
     clients: Vec<mpsc::UnboundedSender<SseMessage>>,
     agy: ProviderState,
     claude: ProviderState,
+    opencode: ProviderState,
 }
 
 impl CliInner {
@@ -175,6 +202,7 @@ impl CliInner {
         match key {
             "agy" => Some(&mut self.agy),
             "claude" => Some(&mut self.claude),
+            "opencode" => Some(&mut self.opencode),
             _ => None,
         }
     }
@@ -229,6 +257,7 @@ impl CliRunner {
                 clients: Vec::new(),
                 agy: ProviderState::new("agy"),
                 claude: ProviderState::new("claude"),
+                opencode: ProviderState::new("opencode"),
             }),
         })
     }
@@ -239,6 +268,7 @@ impl CliRunner {
         let snapshot = json!({
             "agy": inner.agy.summary(),
             "claude": inner.claude.summary(),
+            "opencode": inner.opencode.summary(),
         });
         let _ = tx.send(SseMessage {
             event: "init".to_string(),
@@ -286,6 +316,7 @@ impl CliRunner {
     pub fn stop_all(&self) {
         self.stop("agy");
         self.stop("claude");
+        self.stop("opencode");
     }
 
     pub fn reset_conversation(&self, provider: &str) -> Value {
@@ -302,7 +333,11 @@ impl CliRunner {
     }
 
     pub fn send_prompt(self: &Arc<Self>, provider: &str, prompt: &str, requested_cwd: Option<&str>) -> Value {
-        let key = if provider == "claude" { "claude" } else { "agy" };
+        let key = match provider {
+            "claude" => "claude",
+            "opencode" => "opencode",
+            _ => "agy",
+        };
         let clean_prompt = prompt.trim();
         if clean_prompt.is_empty() || prompt.len() > MAX_PROMPT_LEN {
             return json!({ "ok": false, "error": "Prompt must be a non-empty string." });
@@ -349,7 +384,13 @@ impl CliRunner {
 
         // Strict fixed-flag argv array (no shell interpolation)
         let mut args: Vec<String> = Vec::new();
-        if key == "agy" {
+        if key == "opencode" {
+            args.extend(["run".to_string(), "--auto".to_string(), clean_prompt.to_string()]);
+            if let Some(cid) = &conv_id {
+                args.push("--session".to_string());
+                args.push(cid.clone());
+            }
+        } else if key == "agy" {
             args.extend([
                 "-p".to_string(),
                 clean_prompt.to_string(),

@@ -60,6 +60,7 @@ pub struct UsageTotals {
     pub all: UsageSummary,
     pub claude: UsageSummary,
     pub agy: UsageSummary,
+    pub opencode: UsageSummary,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,6 +114,7 @@ struct UsageInner {
     models: HashMap<String, ModelAgg>,
     recent_events: Vec<RateEvent>,
     last_broadcast_at: u64,
+    report_seq: u64,
 }
 
 pub struct UsageTracker {
@@ -134,6 +136,7 @@ impl UsageTracker {
                 models: HashMap::new(),
                 recent_events: Vec::new(),
                 last_broadcast_at: 0,
+                report_seq: 0,
             }),
             claude_dir: home.join(".claude").join("projects"),
             agy_brain_dirs: vec![
@@ -164,6 +167,42 @@ impl UsageTracker {
     pub fn get_snapshot(&self) -> UsageSnapshot {
         let inner = self.inner.lock().unwrap();
         build_snapshot(&inner)
+    }
+
+    /// Records a pre-aggregated token delta pushed by the OpenCode plugin.
+    pub fn record_report(
+        &self,
+        provider: &str,
+        model: &str,
+        inp: u64,
+        cache_read: u64,
+        cache_write: u64,
+        out: u64,
+    ) -> Option<UsageSnapshot> {
+        if inp + cache_read + cache_write + out == 0 {
+            return None;
+        }
+        let now = now_ms();
+        let mut inner = self.inner.lock().unwrap();
+        inner.report_seq += 1;
+        let key = format!("{provider}:report:{}", inner.report_seq);
+        if !record_usage(
+            &mut inner,
+            key,
+            provider,
+            model,
+            inp,
+            cache_read,
+            cache_write,
+            out,
+            now,
+        ) {
+            return None;
+        }
+        let rate_cutoff = now.saturating_sub(RATE_WINDOW_MS);
+        inner.recent_events.retain(|e| e.ts >= rate_cutoff);
+        inner.last_broadcast_at = now;
+        Some(build_snapshot(&inner))
     }
 
     fn scan(&self, is_initial: bool) -> Option<UsageSnapshot> {
@@ -578,12 +617,13 @@ fn build_snapshot(inner: &UsageInner) -> UsageSnapshot {
     let all = summarize(models.iter());
     let claude = summarize(models.iter().filter(|m| m.provider == "claude"));
     let agy = summarize(models.iter().filter(|m| m.provider == "agy"));
+    let opencode = summarize(models.iter().filter(|m| m.provider == "opencode"));
 
     UsageSnapshot {
         updated_at: now,
         window_hours: 24,
         models,
-        totals: UsageTotals { all, claude, agy },
+        totals: UsageTotals { all, claude, agy, opencode },
     }
 }
 

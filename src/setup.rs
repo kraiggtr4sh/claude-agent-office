@@ -38,6 +38,7 @@ struct Flags {
     help: bool,
     claude: bool,
     agy: bool,
+    opencode: bool,
     all: bool,
     uninstall: bool,
     no_launch: bool,
@@ -50,6 +51,7 @@ fn parse_flags(args: &[String]) -> Flags {
         help: has("--help") || has("-h"),
         claude: has("--claude"),
         agy: has("--agy"),
+        opencode: has("--opencode"),
         all: has("--all"),
         uninstall: has("--uninstall"),
         no_launch: has("--no-launch"),
@@ -68,7 +70,8 @@ Usage:
 Options:
   --claude      Configure Claude Code CLI hooks only (~/.claude/settings.json)
   --agy         Configure Antigravity (agy CLI & App) hooks only (~/.gemini/config/hooks.json)
-  --all         Configure both Claude Code and Antigravity hooks
+  --opencode    Install the OpenCode plugin only (~/.config/opencode/plugins/agent-office)
+  --all         Configure Claude Code, Antigravity and OpenCode hooks
   --no-launch   Install hooks without starting the server or opening the window
   --uninstall   Remove Agent Virtual Office hooks (leaves all other settings intact)
   --dry-run     Preview planned changes without writing files or launching
@@ -327,22 +330,234 @@ fn uninstall_agy_hooks(hooks_path: &Path, dry_run: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn resolve_targets(flags: &Flags, claude_dir: &Path, gemini_dir: &Path) -> (bool, bool) {
-    if flags.all || flags.uninstall {
-        if flags.claude || flags.agy {
-            return (flags.claude, flags.agy);
+const OPENCODE_PLUGIN_SOURCE: &str = r#"// Agent Virtual Office bridge for OpenCode.
+// Streams session, prompt, tool and token-usage events to the local pixel office.
+// The office server is optional: every request fails silently when it is offline.
+import { Plugin } from "@opencode/plugin"
+
+const PORT = process.env.AGENT_OFFICE_PORT || process.env.PORT || "3847"
+const ENDPOINT = `http://127.0.0.1:${PORT}/api/hook`
+const started = new Set<string>()
+const models = new Map<string, string>()
+const usage = new Map<string, number[]>()
+
+// OpenCode reports models either as a plain id string or as an
+// { id, providerID } object depending on the event source.
+function modelKey(value: any): string | undefined {
+  if (!value) return undefined
+  if (typeof value === "string") return value
+  if (typeof value.id !== "string") return undefined
+  return value.providerID ? `${value.providerID}/${value.id}` : value.id
+}
+
+function post(payload: Record<string, unknown>) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 350)
+  fetch(ENDPOINT, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: ctrl.signal,
+  })
+    .catch(() => {})
+    .finally(() => clearTimeout(timer))
+}
+
+function send(event: string, sessionID: string, cwd?: string, extra: Record<string, unknown> = {}) {
+  if (!sessionID) return
+  if (!started.has(sessionID)) {
+    started.add(sessionID)
+    post({ provider: "opencode", hookEvent: "SessionStart", session_id: sessionID, cwd })
+  }
+  post({ provider: "opencode", hookEvent: event, session_id: sessionID, cwd, ...extra })
+}
+
+// Usage deltas that arrived before the session's model was known.
+const pending = new Map<string, number[]>()
+
+function addPending(sessionID: string, delta: number[]) {
+  const prev = pending.get(sessionID) ?? [0, 0, 0, 0]
+  pending.set(sessionID, prev.map((n, i) => n + (delta[i] ?? 0)))
+}
+
+function reportUsage(sessionID: string, cwd: string | undefined, model: string, delta: number[]) {
+  post({
+    provider: "opencode",
+    hookEvent: "Usage",
+    session_id: sessionID,
+    cwd,
+    model,
+    input_tokens: delta[0],
+    cache_read_tokens: delta[1],
+    cache_write_tokens: delta[2],
+    output_tokens: delta[3],
+  })
+}
+
+export default Plugin.define({
+  id: "agent-office.bridge",
+  async setup(ctx: any) {
+    const cwd = ctx.location?.directory
+    const ac = new AbortController()
+
+    await ctx.session.hook("prompt", (event: any) => {
+      const text = event.prompt?.text ?? event.prompt ?? ""
+      send("UserPromptSubmit", event.sessionID, cwd, { prompt: String(text) })
+    })
+
+    await ctx.tool.hook("execute.before", (event: any) => {
+      send("PreToolUse", event.sessionID, cwd, { tool: event.tool, input: event.input })
+    })
+
+    await ctx.tool.hook("execute.after", (event: any) => {
+      const failed = event.status && event.status !== "completed"
+      send(failed ? "PostToolUseFailure" : "PostToolUse", event.sessionID, cwd, {
+        tool: event.tool,
+        input: event.input,
+        error: failed ? String(event.error?.message ?? event.status) : undefined,
+      })
+    })
+
+    await ctx.session.hook("model.request", (event: any) => {
+      const id = modelKey(event.model)
+      if (!id) return
+      models.set(event.sessionID, id)
+      const held = pending.get(event.sessionID)
+      if (held) {
+        pending.delete(event.sessionID)
+        reportUsage(event.sessionID, cwd, id, held)
+      }
+    })
+
+    void (async () => {
+      try {
+        for await (const ev of ctx.event.subscribe({ signal: ac.signal })) {
+          const event = ev as any
+          const data = event.data ?? {}
+          const sid = data.sessionID
+          if (event.type === "session.created") {
+            send("SessionStart", sid, data.location?.directory ?? cwd)
+          } else if (event.type === "session.execution.started") {
+            send("Thinking", sid, cwd)
+          } else if (event.type === "session.execution.succeeded") {
+            send("Stop", sid, cwd)
+          } else if (event.type === "session.deleted") {
+            send("SessionEnd", sid, cwd)
+            models.delete(sid)
+            usage.delete(sid)
+            pending.delete(sid)
+          } else if (event.type === "session.usage.updated" && sid) {
+            const t = data.tokens ?? {}
+            const next = [t.input ?? 0, t.cache?.read ?? 0, t.cache?.write ?? 0, t.output ?? 0]
+            const prev = usage.get(sid) ?? [0, 0, 0, 0]
+            usage.set(sid, next)
+            const delta = next.map((n, i) => Math.max(0, n - (prev[i] ?? 0)))
+            if (delta[0] + delta[1] + delta[2] + delta[3] === 0) continue
+            // The model is only known once model.request has fired for this
+            // session; hold the delta until then instead of "unknown".
+            const seen = models.get(sid) ?? modelKey(data.model)
+            if (seen) models.set(sid, seen)
+            if (seen) reportUsage(sid, cwd, seen, delta)
+            else addPending(sid, delta)
+          }
         }
-        return (true, true);
+      } catch {
+        /* aborted on unload */
+      }
+    })()
+
+    return () => ac.abort()
+  },
+})
+"#;
+
+/// Writes the OpenCode plugin and registers it in the global OpenCode config.
+fn install_opencode_plugin(config_path: &Path, plugin_dir: &Path, dry_run: bool) -> Result<(), String> {
+    let plugin_file = plugin_dir.join("index.ts");
+    if dry_run {
+        println!("  [dry-run] would write {}", plugin_file.display());
+    } else {
+        fs::create_dir_all(plugin_dir)
+            .map_err(|e| format!("Failed to create {}: {e}", plugin_dir.display()))?;
+        fs::write(&plugin_file, OPENCODE_PLUGIN_SOURCE)
+            .map_err(|e| format!("Failed to write {}: {e}", plugin_file.display()))?;
     }
-    if flags.claude || flags.agy {
-        return (flags.claude, flags.agy);
+
+    let (_, mut data) = read_json_object_safe(config_path)?;
+    let mut plugins: Vec<Value> = data
+        .get("plugins")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter(|v| v.as_str() != Some("./plugins/agent-office"))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    plugins.push(Value::String("./plugins/agent-office".to_string()));
+    data.insert("plugins".to_string(), Value::Array(plugins));
+    write_json_object(config_path, &data, dry_run)?;
+
+    println!("[ok] OpenCode plugin installed -> {}", plugin_dir.display());
+    Ok(())
+}
+
+fn uninstall_opencode_plugin(config_path: &Path, plugin_dir: &Path, dry_run: bool) -> Result<(), String> {
+    if plugin_dir.exists() {
+        if dry_run {
+            println!("  [dry-run] would remove {}", plugin_dir.display());
+        } else {
+            fs::remove_dir_all(plugin_dir)
+                .map_err(|e| format!("Failed to remove {}: {e}", plugin_dir.display()))?;
+        }
+        println!("[ok] Removed OpenCode plugin <- {}", plugin_dir.display());
+    } else {
+        println!("[skip] No OpenCode plugin at {}", plugin_dir.display());
+    }
+
+    if !config_path.exists() {
+        return Ok(());
+    }
+    let (_, mut data) = read_json_object_safe(config_path)?;
+    let Some(arr) = data.get("plugins").and_then(|v| v.as_array()).cloned() else {
+        return Ok(());
+    };
+    let kept: Vec<Value> = arr
+        .into_iter()
+        .filter(|v| v.as_str() != Some("./plugins/agent-office"))
+        .collect();
+    if kept.is_empty() {
+        data.remove("plugins");
+    } else {
+        data.insert("plugins".to_string(), Value::Array(kept));
+    }
+    write_json_object(config_path, &data, dry_run)?;
+    println!("[ok] Unregistered OpenCode plugin <- {}", config_path.display());
+    Ok(())
+}
+
+fn resolve_targets(
+    flags: &Flags,
+    claude_dir: &Path,
+    gemini_dir: &Path,
+    opencode_dir: &Path,
+) -> (bool, bool, bool) {
+    if flags.all || flags.uninstall {
+        if flags.claude || flags.agy || flags.opencode {
+            return (flags.claude, flags.agy, flags.opencode);
+        }
+        return (true, true, true);
+    }
+    if flags.claude || flags.agy || flags.opencode {
+        return (flags.claude, flags.agy, flags.opencode);
     }
     let has_claude = claude_dir.exists() || command_exists("claude");
     let has_agy = gemini_dir.exists() || command_exists("agy");
-    if !has_claude && !has_agy {
-        return (true, true);
+    let has_opencode = opencode_dir.exists() || command_exists("opencode");
+    if !has_claude && !has_agy && !has_opencode {
+        return (true, true, true);
     }
-    (has_claude, has_agy)
+    (has_claude, has_agy, has_opencode)
 }
 
 pub fn run_setup(args: &[String]) -> i32 {
@@ -359,12 +574,16 @@ pub fn run_setup(args: &[String]) -> i32 {
     let claude_settings = claude_dir.join("settings.json");
     let gemini_dir = home.join(".gemini");
     let agy_hooks = gemini_dir.join("config").join("hooks.json");
+    let opencode_dir = home.join(".config").join("opencode");
+    let opencode_config = opencode_dir.join("opencode.json");
+    let opencode_plugin_dir = opencode_dir.join("plugins").join("agent-office");
 
     println!("=== Agent Virtual Office (Rust) — Setup ===");
     println!("Install path: {}", app_dir.display());
     println!("Binary path:  {}", bin_path.display());
 
-    let (do_claude, do_agy) = resolve_targets(&flags, &claude_dir, &gemini_dir);
+    let (do_claude, do_agy, do_opencode) =
+        resolve_targets(&flags, &claude_dir, &gemini_dir, &opencode_dir);
 
     let res = (|| -> Result<(), String> {
         if flags.uninstall {
@@ -373,6 +592,9 @@ pub fn run_setup(args: &[String]) -> i32 {
             }
             if do_agy {
                 uninstall_agy_hooks(&agy_hooks, flags.dry_run)?;
+            }
+            if do_opencode {
+                uninstall_opencode_plugin(&opencode_config, &opencode_plugin_dir, flags.dry_run)?;
             }
             println!("\nDone. Hooks uninstalled cleanly.");
             return Ok(());
@@ -384,6 +606,9 @@ pub fn run_setup(args: &[String]) -> i32 {
         if do_agy {
             install_agy_hooks(&agy_hooks, &bin_path, flags.dry_run)?;
         }
+        if do_opencode {
+            install_opencode_plugin(&opencode_config, &opencode_plugin_dir, flags.dry_run)?;
+        }
 
         if !flags.no_launch && !flags.dry_run {
             let port = hook_port();
@@ -394,7 +619,7 @@ pub fn run_setup(args: &[String]) -> i32 {
             println!("  [dry-run] skipped launching server/window");
         }
 
-        println!("\nAll set! Run `claude`, `agy`, or Antigravity App and your pixel agents will walk right in.");
+        println!("\nAll set! Run `claude`, `agy`, Antigravity App, or `opencode` and your pixel agents will walk right in.");
         println!("To undo hooks anytime: {} setup --uninstall", to_posix_path(&bin_path));
         Ok(())
     })();

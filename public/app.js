@@ -1,8 +1,13 @@
-import { TILE, ZONES, FURNITURE, findPath } from './office-map.js';
+import { TILE, ROOMS, ZONES, FURNITURE, findPath, applyOfficeMapMode, isWalkable } from './office-map.js';
+import { steinsGatePlugin } from './plugins/steins-gate-plugin.js';
+import { femmeBarPlugin, FEMME_DRUNK_LINES, FEMME_SOBER_LINES } from './plugins/femme-bar-plugin.js';
 import { OfficeRenderer } from './renderer.js';
 import { AquariumEngine, FISH_SPECIES, getGrowthStage, getDisplayFishName } from './aquarium.js';
 import { RetroArcade, ARCADE_GAMES } from './arcade.js';
 import { InteractionDirector } from './interactions.js';
+import { LabVisitorDirector } from './lab-visitors.js';
+import { KyoumaCutscene } from './kyouma-cutscene.js';
+import { KurisuCutscene } from './kurisu-cutscene.js';
 import { StudioGroupChat } from './group-chat.js';
 import { sfx } from './sound.js';
 import { initStudioTerminal } from './terminal-ui.js';
@@ -16,6 +21,7 @@ const brandLogo = document.getElementById('brand-logo');
 const brandTitle = document.getElementById('brand-title');
 const provClaudeBtn = document.getElementById('prov-claude');
 const provAgyBtn = document.getElementById('prov-agy');
+const provOpencodeBtn = document.getElementById('prov-opencode');
 const emptyHint = document.getElementById('empty-hint');
 const aquaLegendCli = document.getElementById('aqua-legend-cli');
 const aquaTip = document.getElementById('aqua-tip');
@@ -27,16 +33,22 @@ const statAgents = document.getElementById('stat-agents');
 const statBusy = document.getElementById('stat-busy');
 const statTools = document.getElementById('stat-tools');
 const statTokens = document.getElementById('stat-tokens');
+const statTokenRate = document.getElementById('stat-token-rate');
 const chipTokens = document.getElementById('chip-tokens');
 const officeStats = document.getElementById('office-stats');
 const emptyBanner = document.getElementById('empty-banner');
 const officeLegend = document.getElementById('office-legend');
 const aquariumLegend = document.getElementById('aquarium-legend');
 const arcadeLegend = document.getElementById('arcade-legend');
+const roomZoomBar = document.getElementById('room-zoom-bar');
+const roomZoomRooms = document.getElementById('room-zoom-rooms');
+const btnZoomOut = document.getElementById('btn-zoom-out');
+const btnZoomIn = document.getElementById('btn-zoom-in');
+const btnZoomReset = document.getElementById('btn-zoom-reset');
 const sidePanel = document.getElementById('side-panel');
 
 // Model Usage sidebar elements
-const btnUsageScope = document.getElementById('btn-usage-scope');
+const usageTabs = Array.from(document.querySelectorAll('[data-usage-scope]'));
 const usageTotEl = document.getElementById('usage-tot');
 const usageOutEl = document.getElementById('usage-out');
 const usageCacheEl = document.getElementById('usage-cache');
@@ -50,6 +62,8 @@ const arcadeSidebar = document.getElementById('arcade-sidebar');
 
 // Arcade stage & sidebar elements
 const arcadeStageEl = document.getElementById('arcade-stage');
+const arcadeIframeWrapEl = document.getElementById('arcade-iframe-wrap');
+const arcadeIframeEl = document.getElementById('arcade-iframe');
 const arcadeCanvasEl = document.getElementById('arcade-canvas');
 const arcadeMarqueeTitleEl = document.getElementById('arcade-marquee-title');
 const arcadeMarqueeBadgeEl = document.getElementById('arcade-marquee-badge');
@@ -87,6 +101,10 @@ const decorGrid = document.getElementById('decor-grid');
 const btnAutofeed = document.getElementById('btn-autofeed');
 
 // Controls
+const btnPluginSg = document.getElementById('btn-plugin-sg');
+const pluginSgLbl = document.getElementById('plugin-sg-lbl');
+const btnPluginBar = document.getElementById('btn-plugin-bar');
+const pluginBarLbl = document.getElementById('plugin-bar-lbl');
 const btnWorldline = document.getElementById('btn-worldline');
 const worldlineValEl = document.getElementById('worldline-val');
 const btnTheme = document.getElementById('btn-theme');
@@ -95,6 +113,9 @@ const btnDemo = document.getElementById('btn-demo');
 const btnEmptyDemo = document.getElementById('btn-empty-demo');
 const btnSpawn = document.getElementById('btn-spawn');
 const btnHuddle = document.getElementById('btn-huddle');
+const btnVisit = document.getElementById('btn-visit');
+const btnKyouma = document.getElementById('btn-kyouma');
+const btnKurisu = document.getElementById('btn-kurisu');
 const btnBackOffice = document.getElementById('btn-back-office');
 const btnFeed = document.getElementById('btn-feed');
 const btnGoldenTreat = document.getElementById('btn-golden-treat');
@@ -105,19 +126,134 @@ const btnCloseInspector = document.getElementById('btn-close-inspector');
 const btnCloseFishInspector = document.getElementById('btn-close-fish-inspector');
 
 let activeTab = 'office'; // 'office' | 'aquarium' | 'arcade'
-let activeProvider = 'agy'; // 'claude' | 'agy'
+document.body.dataset.tab = activeTab;
+let activeProvider = 'agy'; // 'claude' | 'agy' | 'opencode'
 let activeWorldline = 'sg'; // 'sg' (1.048596) | 'sg0' (1.130205 Beta / Black Okabe)
 let hoveredLabProp = null;
+let hoveredDoor = null;
+let hoveredPlaqueId = null;
+let panDrag = { active: false, moved: false, startX: 0, startY: 0, lastX: 0, lastY: 0 };
+let lastZoomPctText = '100%';
+let lastZoomRoomId = '__init__';
+
+const ROOM_SHORT_LABEL = {
+  architect: () => (steinsGatePlugin.isEnabled() ? 'LAB' : 'ARCH'),
+  research:  () => 'LIB',
+  devops:    () => 'BUILD',
+  coding:    () => 'STUDIO',
+  qa:        () => 'QA',
+  lounge:    () => 'CAFE',
+  reflux_bar:() => 'BAR',
+};
+
+function getZoomableRooms() {
+  return ROOMS.filter((r) => r.id !== 'foyer');
+}
+
+function focusRoomZoom(roomId, playSfx = true) {
+  if (!roomId || roomId === 'all') {
+    renderer.resetZoom();
+  } else if (renderer.camera.roomId === roomId && renderer.camera.targetZoom > 1.08) {
+    renderer.resetZoom();
+  } else {
+    renderer.zoomToRoom(roomId);
+  }
+  syncRoomZoomUI(true);
+  if (playSfx && activeTab === 'office') sfx.softClick();
+}
+
+function renderRoomZoomBar() {
+  if (!roomZoomRooms) return;
+  const rooms = getZoomableRooms();
+  const frag = document.createDocumentFragment();
+
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.className = 'rz-btn';
+  allBtn.dataset.roomId = 'all';
+  allBtn.style.setProperty('--rz-accent', 'var(--accent-active)');
+  allBtn.title = 'Full Office Overview (Key 0 / Esc)';
+  allBtn.textContent = 'ALL';
+  allBtn.addEventListener('click', () => {
+    renderer.resetZoom();
+    syncRoomZoomUI(true);
+    if (activeTab === 'office') sfx.softClick();
+  });
+  frag.appendChild(allBtn);
+
+  rooms.forEach((room, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'rz-btn';
+    btn.dataset.roomId = room.id;
+    btn.style.setProperty('--rz-accent', room.accent || '#ffbd59');
+    btn.title = `Zoom into ${room.label} (Key ${idx + 1})`;
+    const dot = document.createElement('span');
+    dot.className = 'rz-dot';
+    const lbl = document.createElement('span');
+    const shortFn = ROOM_SHORT_LABEL[room.id];
+    lbl.textContent = shortFn ? shortFn() : room.label.slice(0, 6);
+    btn.appendChild(dot);
+    btn.appendChild(lbl);
+    btn.addEventListener('click', () => focusRoomZoom(room.id, true));
+    frag.appendChild(btn);
+  });
+
+  roomZoomRooms.replaceChildren(frag);
+  syncRoomZoomUI(true);
+}
+
+function syncRoomZoomUI(force = false) {
+  const zoomed = renderer.camera.targetZoom > 1.04;
+  const pct = `${Math.round(renderer.camera.zoom * 100)}%`;
+  const activeRoomId = zoomed ? (renderer.camera.roomId || '__custom__') : 'all';
+
+  if (btnZoomReset && (force || pct !== lastZoomPctText)) {
+    lastZoomPctText = pct;
+    btnZoomReset.textContent = pct;
+    btnZoomReset.classList.toggle('zoomed', zoomed);
+  }
+  if (roomZoomRooms && (force || activeRoomId !== lastZoomRoomId)) {
+    lastZoomRoomId = activeRoomId;
+    roomZoomRooms.querySelectorAll('.rz-btn[data-room-id]').forEach((btn) => {
+      const id = btn.dataset.roomId;
+      btn.classList.toggle('active', id === activeRoomId);
+    });
+  }
+  canvas.classList.toggle('can-pan', activeTab === 'office' && renderer.camera.zoom > 1.04);
+}
+
+if (btnZoomIn) {
+  btnZoomIn.addEventListener('click', () => {
+    renderer.zoomBy(0.4);
+    syncRoomZoomUI(true);
+    if (activeTab === 'office') sfx.softClick();
+  });
+}
+if (btnZoomOut) {
+  btnZoomOut.addEventListener('click', () => {
+    renderer.zoomBy(-0.4);
+    syncRoomZoomUI(true);
+    if (activeTab === 'office') sfx.softClick();
+  });
+}
+if (btnZoomReset) {
+  btnZoomReset.addEventListener('click', () => {
+    renderer.resetZoom();
+    syncRoomZoomUI(true);
+    if (activeTab === 'office') sfx.softClick();
+  });
+}
 let studioTerminal = null;
 try {
   const savedProv = localStorage.getItem('agent_office_provider_v1');
-  if (savedProv === 'claude' || savedProv === 'agy') activeProvider = savedProv;
+  if (savedProv === 'claude' || savedProv === 'agy' || savedProv === 'opencode') activeProvider = savedProv;
 } catch {}
 
 const PROVIDER_META = {
   claude: {
-    pageTitle: 'Claude Agent Office — 2D Pixel HQ',
-    brandTitle: 'CLAUDE OFFICE',
+    pageTitle: 'CLAUDE AGENT OFFICE — 2D Pixel HQ',
+    brandTitle: 'CLAUDE AGENT OFFICE',
     icon: '/favicon.svg',
     cliName: 'claude',
     cliLabel: 'Claude CLI',
@@ -127,8 +263,8 @@ const PROVIDER_META = {
     mascotSprite: './assets/aquarium/clawd_crab.png?v=3',
   },
   agy: {
-    pageTitle: 'AGY Agent Office — 2D Pixel HQ',
-    brandTitle: 'AGY OFFICE',
+    pageTitle: 'AGY AGENT OFFICE — 2D Pixel HQ',
+    brandTitle: 'AGY AGENT OFFICE',
     icon: '/favicon-agy.svg',
     cliName: 'agy',
     cliLabel: 'agy CLI',
@@ -136,6 +272,17 @@ const PROVIDER_META = {
     mascotName: 'Agy Manta',
     mascotDesc: 'Glowing Antigravity manta gliding the reef!',
     mascotSprite: './assets/aquarium/agy_mascot.png',
+  },
+  opencode: {
+    pageTitle: 'OPENCODE AGENT OFFICE — 2D Pixel HQ',
+    brandTitle: 'OPENCODE AGENT OFFICE',
+    icon: '/favicon-opencode.svg',
+    cliName: 'opencode',
+    cliLabel: 'OpenCode CLI',
+    statueLabel: 'OpenCode',
+    mascotName: 'OpenCode Crab',
+    mascotDesc: 'Terminal-savvy crab patrolling the reef!',
+    mascotSprite: './assets/aquarium/clawd_crab.png?v=3',
   },
 };
 
@@ -145,6 +292,8 @@ const aquarium = new AquariumEngine(canvas, (data) => {
 
 const arcade = new RetroArcade({
   stageEl: arcadeStageEl,
+  iframeWrapEl: arcadeIframeWrapEl,
+  iframeEl: arcadeIframeEl,
   canvasEl: arcadeCanvasEl,
   marqueeTitleEl: arcadeMarqueeTitleEl,
   marqueeBadgeEl: arcadeMarqueeBadgeEl,
@@ -171,10 +320,11 @@ fetch('/api/aquarium')
 
 const entities = new Map();
 const deskAssignments = new Map();
+window.__officeDebug = { entities, overlays: true };
 let latestRawSnapshot = { agents: [], activityLog: [], demoRunning: false, totalToolsExecuted: 0 };
 let latestSnapshot = { agents: [], activityLog: [], demoRunning: false, totalToolsExecuted: 0 };
-let latestUsage = { updatedAt: 0, windowHours: 24, models: [], totals: { all: {}, claude: {}, agy: {} } };
-let usageScope = 'all'; // 'all' | 'provider'
+let latestUsage = { updatedAt: 0, windowHours: 24, models: [], totals: { all: {}, claude: {}, agy: {}, opencode: {} } };
+let usageScope = 'all'; // 'all' | 'claude' | 'agy' | 'opencode'
 let selectedId = null;
 let hoveredId = null;
 let fishTankHovered = false;
@@ -190,6 +340,7 @@ function formatCompactTokens(n) {
 
 function getModelFamilyClass(modelName, provider) {
   const lower = String(modelName || '').toLowerCase();
+  if (provider === 'opencode') return 'fam-opencode';
   if (lower.includes('flash') || lower.includes('haiku')) return 'fam-flash';
   if (lower.includes('claude') || provider === 'claude') return 'fam-claude';
   return 'fam-gemini';
@@ -200,16 +351,16 @@ function renderModelUsage() {
   const allModels = Array.isArray(latestUsage?.models) ? latestUsage.models : [];
   const scopedModels = usageScope === 'all'
     ? allModels
-    : allModels.filter((m) => m.provider === activeProvider);
+    : allModels.filter((m) => m.provider === usageScope);
 
   const totals = usageScope === 'all'
     ? (latestUsage?.totals?.all || {})
-    : (latestUsage?.totals?.[activeProvider] || {});
+    : (latestUsage?.totals?.[usageScope] || {});
 
-  if (btnUsageScope) {
-    btnUsageScope.textContent = usageScope === 'all'
-      ? 'ALL 24H'
-      : `${activeProvider.toUpperCase()} 24H`;
+  for (const tab of usageTabs) {
+    const isActive = tab.dataset.usageScope === usageScope;
+    tab.classList.toggle('active', isActive);
+    tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
   }
 
   const totTok = totals.totalTokens || 0;
@@ -223,8 +374,9 @@ function renderModelUsage() {
   if (usageRateEl) usageRateEl.textContent = `${formatCompactTokens(rateTok)}/m`;
 
   if (statTokens) statTokens.textContent = formatCompactTokens(totTok);
+  if (statTokenRate) statTokenRate.textContent = `${formatCompactTokens(rateTok)}/m`;
   if (chipTokens) {
-    chipTokens.title = `24h Model Usage (${usageScope === 'all' ? 'All' : activeProvider.toUpperCase()}) · Total ${formatCompactTokens(totTok)} · Out ${formatCompactTokens(outTok)} · Cache ${cachePct}% · ${formatCompactTokens(rateTok)} tok/min`;
+    chipTokens.title = `24h Model Usage (${usageScope === 'all' ? 'All' : usageScope.toUpperCase()}) · Total ${formatCompactTokens(totTok)} · Out ${formatCompactTokens(outTok)} · Cache ${cachePct}% · ${formatCompactTokens(rateTok)} tok/min`;
   }
 
   usageListEl.replaceChildren();
@@ -233,7 +385,7 @@ function renderModelUsage() {
     empty.style.cssText = 'padding:6px 4px;color:#8e86ad;font-size:15px;';
     empty.textContent = usageScope === 'all'
       ? 'No model token usage recorded in last 24h.'
-      : `No ${activeProvider.toUpperCase()} model usage in last 24h.`;
+      : `No ${usageScope.toUpperCase()} model usage in last 24h.`;
     usageListEl.appendChild(empty);
     return;
   }
@@ -298,9 +450,9 @@ function renderModelUsage() {
   }
 }
 
-if (btnUsageScope) {
-  btnUsageScope.addEventListener('click', () => {
-    usageScope = usageScope === 'all' ? 'provider' : 'all';
+for (const tab of usageTabs) {
+  tab.addEventListener('click', () => {
+    usageScope = tab.dataset.usageScope || 'all';
     renderModelUsage();
   });
 }
@@ -337,139 +489,14 @@ function findArcadeAt(wx, wy) {
   return null;
 }
 
-const LEGACY_LEAD_NAMES = new Set([
-  'Opus Lead', 'Main Dev', 'Claude Chief', 'Architect',
-  'Agy Lead', 'Gemini Chief', 'Gravity Lead', 'Orbit Dev',
-]);
-
 function filterSnapshotForProvider(raw) {
-  const allAgents = raw?.agents || [];
-  const matching = allAgents
-    .filter((a) => a.isDemo || a.isResident || (a.provider || 'claude') === activeProvider);
-
-  // Pick a single active non-resident Lead if one exists for this view
-  const activeLead = matching.find((a) => !a.isResident && (a.avatarIndex === 0 || a.role === 'lead'));
-
-  let filteredAgents = matching
-    .filter((a) => a.id !== 'resident-kurisu' || !activeLead)
-    .map((a) => {
-      if (activeLead && a.id === activeLead.id) {
-        // Ensure the primary Lead always renders as Makise Kurisu (even before a server restart)
-        const name = LEGACY_LEAD_NAMES.has(a.name) ? 'Makise Kurisu' : (a.name || 'Makise Kurisu');
-        return { ...a, name, avatarIndex: 0 };
-      }
-      // Keep non-primary agents on distinct non-Kurisu sprites (1..5) while preserving Okabe (6) & Daru (7)
-      if (!a.isResident && a.avatarIndex === 0) {
-        return { ...a, avatarIndex: 1 + (hashId(a.id) % 5) };
-      }
-      return a;
-    });
-
-  // Always guarantee Future Gadget Lab residents (Kurisu, Okabe, Daru) are present
-  const hasKurisu = filteredAgents.some((a) => a.avatarIndex === 0 || a.id === 'resident-kurisu');
-  if (!hasKurisu) {
-    filteredAgents.unshift({
-      id: 'resident-kurisu',
-      sessionId: 'resident-kurisu',
-      parentId: null,
-      name: 'Makise Kurisu',
-      role: 'lead',
-      provider: 'all',
-      project: 'future-gadget-lab',
-      model: '',
-      status: 'idle',
-      tool: '',
-      detail: 'Ready in Future Gadget Lab',
-      avatarIndex: 0,
-      deskSlot: null,
-      startedAt: 0,
-      lastActiveAt: raw?.now || Date.now(),
-      history: [],
-      isDemo: false,
-      isResident: true,
-      source: 'resident',
-    });
-  }
-  if (!filteredAgents.some((a) => a.id === 'resident-okabe' || a.avatarIndex === 6)) {
-    filteredAgents.push({
-      id: 'resident-okabe',
-      sessionId: 'resident-okabe',
-      parentId: null,
-      name: 'Okabe Rintaro',
-      role: 'lab_okabe',
-      provider: 'all',
-      project: 'future-gadget-lab',
-      model: '',
-      status: 'reading',
-      tool: 'PhoneWave',
-      detail: 'El Psy Kongroo...',
-      avatarIndex: 6,
-      deskSlot: null,
-      startedAt: 1,
-      lastActiveAt: raw?.now || Date.now(),
-      history: [],
-      isDemo: false,
-      isResident: true,
-      source: 'resident',
-    });
-  }
-  if (!filteredAgents.some((a) => a.id === 'resident-daru' || a.avatarIndex === 7)) {
-    filteredAgents.push({
-      id: 'resident-daru',
-      sessionId: 'resident-daru',
-      parentId: null,
-      name: 'Itaru "Daru" Hashida',
-      role: 'lab_daru',
-      provider: 'all',
-      project: 'future-gadget-lab',
-      model: '',
-      status: 'coding',
-      tool: 'X68000',
-      detail: 'Hacking SERN (X68000)',
-      avatarIndex: 7,
-      deskSlot: null,
-      startedAt: 2,
-      lastActiveAt: raw?.now || Date.now(),
-      history: [],
-      isDemo: false,
-      isResident: true,
-      source: 'resident',
-    });
-  }
-
-  // Sort strictly: Makise Kurisu #1, active real/demo agents next, then Lab Members Okabe & Daru
-  filteredAgents.sort((a, b) => {
-    const rank = (x) => {
-      if (x.avatarIndex === 0 || x.id === 'resident-kurisu') return 0;
-      if (!x.isResident) return 1;
-      if (x.avatarIndex === 6 || x.id === 'resident-okabe') return 2;
-      if (x.avatarIndex === 7 || x.id === 'resident-daru') return 3;
-      return 4;
-    };
-    const ra = rank(a);
-    const rb = rank(b);
-    if (ra !== rb) return ra - rb;
-    return (a.startedAt || 0) - (b.startedAt || 0);
-  });
-
-  const visibleIds = new Set(filteredAgents.map((a) => a.id));
-  const filteredLogs = (raw?.activityLog || [])
-    .filter((l) => visibleIds.has(l.agentId) || l.provider === 'demo' || (l.provider || 'claude') === activeProvider)
-    .map((l) => (activeLead && l.agentId === activeLead.id && LEGACY_LEAD_NAMES.has(l.agentName)
-      ? { ...l, agentName: 'Makise Kurisu' }
-      : l));
-
-  return {
-    ...raw,
-    agents: filteredAgents,
-    activityLog: filteredLogs,
-  };
+  return femmeBarPlugin.injectResident(steinsGatePlugin.filterSnapshot(raw, activeProvider));
 }
 
 const pxIcon = (name) => `<img src="/assets/icons/${name}.svg" alt="" class="px-icon" />`;
 
 function setProvider(mode, playSfx = true) {
-  activeProvider = mode === 'agy' ? 'agy' : 'claude';
+  activeProvider = mode === 'agy' || mode === 'opencode' ? mode : 'claude';
   const meta = PROVIDER_META[activeProvider];
   try { localStorage.setItem('agent_office_provider_v1', activeProvider); } catch {}
 
@@ -483,6 +510,7 @@ function setProvider(mode, playSfx = true) {
   if (brandTitle) brandTitle.textContent = meta.brandTitle;
   if (provClaudeBtn) provClaudeBtn.classList.toggle('active', activeProvider === 'claude');
   if (provAgyBtn) provAgyBtn.classList.toggle('active', activeProvider === 'agy');
+  if (provOpencodeBtn) provOpencodeBtn.classList.toggle('active', activeProvider === 'opencode');
   if (emptyHint) {
     emptyHint.innerHTML = `Start vibe coding in <code>${meta.cliName}</code> CLI and your agents will walk in automatically!`;
   }
@@ -527,11 +555,11 @@ function deskById(id) {
 function getOrAssignDesk(agentId, role) {
   if (deskAssignments.has(agentId)) return deskAssignments.get(agentId);
   const used = new Set(deskAssignments.values());
-  // Future Gadget Lab desks ('lead-0' for Kurisu, 'daru-0' for Daru) are strictly exclusive!
+  const sgOn = steinsGatePlugin.isEnabled();
   const roleOrder = {
-    lead:     ['lead-0'],
+    lead:     sgOn ? ['lead-0'] : ['lead-0', 'lead-1'],
     lab_daru: ['daru-0'],
-    plan:     ['explore-0', 'coder-0', 'coder-1'],
+    plan:     sgOn ? ['explore-0', 'coder-0', 'coder-1'] : ['lead-1', 'explore-0', 'coder-0'],
     explore:  ['explore-0', 'coder-1', 'qa-0'],
     devops:   ['devops-0', 'coder-1', 'coder-0'],
     coder:    ['coder-0', 'coder-1', 'explore-0'],
@@ -551,6 +579,7 @@ function getOrAssignDesk(agentId, role) {
 }
 
 function isFutureGadgetLabMember(ent) {
+  if (!steinsGatePlugin.isEnabled()) return false;
   return ent.avatarIndex === 0
     || ent.avatarIndex === 6
     || ent.avatarIndex === 7
@@ -567,8 +596,21 @@ function chooseTargetForAgent(ent) {
     return { tx: ZONES.door.x, ty: ZONES.door.y, facing: 'down', seated: false, zone: 'door', deskId: null };
   }
 
-  // --- Okabe Rintaro (Lab Member 001): paces Future Gadget Lab between PhoneWave, Whiteboard, Window & Orange Sofa ---
-  if (role === 'lab_okabe' || ent.avatarIndex === 6) {
+  // --- Femme Soule (Drunken Goddess Reflux): tends Reflux Bar, lounges in VIP booths & pours drinks ---
+  if (femmeBarPlugin.isEnabled() && (role === 'bar_femme' || ent.avatarIndex === 12) && ZONES.femmeSpots.length > 0) {
+    const spot = ZONES.femmeSpots[(ent.barSpotIdx ?? 0) % ZONES.femmeSpots.length];
+    return {
+      tx: spot.x,
+      ty: spot.y,
+      facing: spot.facing,
+      seated: spot.activity === 'booth',
+      zone: 'reflux_bar',
+      deskId: null,
+    };
+  }
+
+  // --- Okabe Rintaro (Lab Member 001): paces Future Gadget Lab (only when Steins;Gate plugin is ON) ---
+  if (steinsGatePlugin.isEnabled() && (role === 'lab_okabe' || ent.avatarIndex === 6) && ZONES.okabeSpots.length > 0) {
     const spot = ZONES.okabeSpots[(ent.labSpotIdx ?? 0) % ZONES.okabeSpots.length];
     return {
       tx: spot.x,
@@ -580,8 +622,8 @@ function chooseTargetForAgent(ent) {
     };
   }
 
-  // --- Itaru "Daru" Hashida (Lab Member 003): hacks at his X68000 desk, occasionally checking PhoneWave / Shelf ---
-  if (role === 'lab_daru' || ent.avatarIndex === 7) {
+  // --- Itaru "Daru" Hashida (Lab Member 003): hacks at his X68000 desk (only when Steins;Gate plugin is ON) ---
+  if (steinsGatePlugin.isEnabled() && (role === 'lab_daru' || ent.avatarIndex === 7) && ZONES.daruSpots.length > 0) {
     const step = (ent.labSpotIdx ?? 0) % 5;
     if (step <= 2) {
       const d = deskById('daru-0');
@@ -591,15 +633,15 @@ function chooseTargetForAgent(ent) {
     return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'architect', deskId: null };
   }
 
-  // --- Makise Kurisu (Lab Member 004): works EXCLUSIVELY inside the Steins;Gate Future Gadget Lab ---
+  // --- Primary Lead / Architect (Kurisu in Lab mode, Executive Lead in Normal Office mode) ---
   if (role === 'lead' || ent.avatarIndex === 0) {
     if (status === 'idle') {
       const mode = (ent.labSpotIdx ?? 0) % 4;
       if (mode === 0) {
-        const d = deskById('lead-0');
+        const d = deskById(getOrAssignDesk(ent.id, role));
         return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'architect', deskId: d.id };
       }
-      if (mode === 1) {
+      if (mode === 1 && ZONES.labSofaSpots.length > 0) {
         const s = ZONES.labSofaSpots[0];
         return { tx: s.x, ty: s.y, facing: s.facing, seated: true, zone: 'architect', deskId: null };
       }
@@ -610,19 +652,23 @@ function chooseTargetForAgent(ent) {
       const spot = ZONES.architectSpots[(idx + Math.floor(ent.actionCount || 0)) % ZONES.architectSpots.length];
       return { tx: spot.x, ty: spot.y, facing: spot.facing, seated: false, zone: 'architect', deskId: null };
     }
-    const d = deskById('lead-0');
+    const d = deskById(getOrAssignDesk(ent.id, role));
     return { tx: d.chair.x, ty: d.chair.y, facing: d.facing, seated: true, zone: 'architect', deskId: d.id };
   }
 
   if (status === 'idle') {
-    const spotIdx = ent.loungeSpotIdx ?? (idx % ZONES.loungeSpots.length);
-    const spot = ZONES.loungeSpots[spotIdx % ZONES.loungeSpots.length];
+    const idlePool = (femmeBarPlugin.isEnabled() && ZONES.barSpots.length > 0)
+      ? [...ZONES.loungeSpots, ...ZONES.barSpots]
+      : ZONES.loungeSpots;
+    const spotIdx = ent.loungeSpotIdx ?? (idx % idlePool.length);
+    const spot = idlePool[spotIdx % idlePool.length];
+    const inBar = spot.x >= 36;
     return {
       tx: spot.x,
       ty: spot.y,
       facing: spot.facing,
-      seated: spot.activity === 'sofa',
-      zone: 'lounge',
+      seated: spot.activity === 'sofa' || spot.activity === 'bar_stool',
+      zone: inBar ? 'reflux_bar' : 'lounge',
       deskId: null,
     };
   }
@@ -660,6 +706,23 @@ function chooseTargetForAgent(ent) {
 }
 
 function setEntityTarget(ent, target) {
+  // Hard confinement guard: Femme Soule always stays inside Reflux Bar (x >= 36)
+  if (
+    femmeBarPlugin.isEnabled()
+    && (ent.id === 'resident-femme' || ent.role === 'bar_femme' || ent.avatarIndex === 12)
+    && target.tx < 36
+    && ZONES.femmeSpots.length > 0
+  ) {
+    const sp = ZONES.femmeSpots[(ent.barSpotIdx ?? 0) % ZONES.femmeSpots.length];
+    target = {
+      tx: sp.x,
+      ty: sp.y,
+      facing: sp.facing,
+      seated: sp.activity === 'booth',
+      zone: 'reflux_bar',
+      deskId: null,
+    };
+  }
   const curTx = Math.floor(ent.x / TILE);
   const curTy = Math.floor(ent.y / TILE);
   ent.targetFacing = target.facing;
@@ -668,6 +731,11 @@ function setEntityTarget(ent, target) {
   ent.assignedDesk = target.deskId ?? null;
 
   if (curTx === target.tx && curTy === target.ty) {
+    const pos = tileCenter(target.tx, target.ty);
+    if (target.seated) {
+      ent.x = pos.x;
+      ent.y = pos.y;
+    }
     ent.path = [];
     ent.walking = false;
     ent.atDestination = true;
@@ -684,6 +752,9 @@ function setEntityTarget(ent, target) {
 }
 
 let groupChat = null;
+let labVisitors = null;
+let kyoumaCutscene = null;
+let kurisuCutscene = null;
 
 const interactions = new InteractionDirector({
   renderer,
@@ -707,10 +778,6 @@ groupChat = new StudioGroupChat({
   typingEl: document.getElementById('gchat-typing'),
   formEl: document.getElementById('gchat-form'),
   inputEl: document.getElementById('gchat-input'),
-  tabChatBtn: document.getElementById('tab-group-chat'),
-  tabLogBtn: document.getElementById('tab-activity-log'),
-  chatPaneEl: document.getElementById('gchat-pane'),
-  logPaneEl: document.getElementById('feed-list'),
   unreadBadgeEl: document.getElementById('chat-unread'),
   channelLabelEl: document.getElementById('chat-channel-label'),
   quickButtons: document.querySelectorAll('[data-chat-prompt]'),
@@ -741,15 +808,224 @@ groupChat = new StudioGroupChat({
     } else if (action.type === 'roundtable') {
       interactions.triggerLabRoundTable(entities, nowSec, activeTab === 'office');
     } else if (action.type === 'phonewave') {
-      interactWithLabProp({ type: 'phonewave_bench', x: 6, y: 4, w: 3, h: 2 }, nowSec);
+      interactWithLabProp({ type: 'phonewave_bench', x: 4, y: 7, w: 3, h: 2 }, nowSec);
+    } else if (action.type === 'visit') {
+      labVisitors.startVisit(action.visitor || null, entities, nowSec, activeTab === 'office', true);
+    } else if (action.type === 'bar_drink') {
+      if (femmeBarPlugin.isEnabled()) {
+        triggerFemmeDrink(nowSec, true);
+      }
+    } else if (action.type === 'kyouma') {
+      triggerKyoumaCutscene();
+    } else if (action.type === 'kurisu') {
+      triggerKurisuCutscene();
     }
   },
   sfx,
 });
 groupChat.setProvider(activeProvider);
 
+// Office sidebar 4-tab switcher: usage | office | chat | log
+const officeSideTabBtns = document.querySelectorAll('.office-side-tab[data-office-tab]');
+const officeSidePanes = document.querySelectorAll('.office-tab-pane[data-office-pane]');
+const VALID_OFFICE_SIDE_TABS = new Set(['usage', 'office', 'chat', 'log']);
+let activeOfficeSideTab = 'usage';
+
+function setOfficeSideTab(tab, opts = {}) {
+  const next = VALID_OFFICE_SIDE_TABS.has(tab) ? tab : 'usage';
+  activeOfficeSideTab = next;
+  for (const btn of officeSideTabBtns) {
+    const isActive = btn.dataset.officeTab === next;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  }
+  for (const pane of officeSidePanes) {
+    pane.hidden = pane.dataset.officePane !== next;
+  }
+  if (groupChat) groupChat.setPane(next);
+  if (!opts.silent) {
+    try { localStorage.setItem('agent_office_side_tab_v1', next); } catch {}
+  }
+}
+
+for (const btn of officeSideTabBtns) {
+  btn.addEventListener('click', () => {
+    setOfficeSideTab(btn.dataset.officeTab);
+    sfx.softClick();
+  });
+}
+
+{
+  let savedTab = 'usage';
+  try {
+    const stored = localStorage.getItem('agent_office_side_tab_v1');
+    if (VALID_OFFICE_SIDE_TABS.has(stored)) savedTab = stored;
+  } catch {}
+  setOfficeSideTab(savedTab, { silent: true });
+}
+
+function triggerKyoumaCutscene() {
+  if (!steinsGatePlugin.isEnabled() || !kyoumaCutscene) return;
+  if (kurisuCutscene && kurisuCutscene.isPlaying()) kurisuCutscene.skip();
+  if (activeTab !== 'office') switchTab('office');
+  const okabe = entities.get('resident-okabe');
+  const nowSec = performance.now() / 1000;
+  if (okabe) {
+    okabe.facing = 'down';
+    okabe.waveUntil = nowSec + 2.2;
+    okabe.status = 'reading';
+    okabe.detail = activeWorldline === 'sg0' ? 'Hououin Kyouma... Re-Awake!' : 'Waga na wa Hououin Kyouma!!';
+    renderer.spawnPixelSparks(okabe.x, okabe.y - 16, '#ffdf5e', 14);
+  }
+  kyoumaCutscene.start(activeWorldline, activeTab === 'office');
+}
+
+kyoumaCutscene = new KyoumaCutscene({
+  sfx,
+  onFinish: ({ worldline, skipped }) => {
+    const nowSec = performance.now() / 1000;
+    const okabe = entities.get('resident-okabe');
+    const kurisu = [...entities.values()].find((e) => e.avatarIndex === 0 || e.id === 'resident-kurisu');
+    const daru = entities.get('resident-daru');
+    const isZero = worldline === 'sg0';
+
+    if (okabe) {
+      okabe.waveUntil = nowSec + 1.8;
+      okabe.socialBubble = {
+        text: 'El Psy Kongroo.',
+        style: 'huddle',
+        until: nowSec + 3.4,
+      };
+      renderer.spawnPixelSparks(okabe.x, okabe.y - 18, '#ffbd59', 14);
+      renderer.spawnParticle(okabe.x - 22, okabe.y - 30, 'EL PSY KONGROO', '#ffdf5e', 'spark');
+    }
+
+    if (!skipped && groupChat) {
+      if (okabe) {
+        groupChat.postAgentMessage({
+          agent: okabe,
+          text: isZero
+            ? 'Waga na wa Hououin Kyouma!! Operation Skuld begins now. El Psy Kongroo!'
+            : 'Fwahaha! Waga na wa Hououin Kyouma! Everything is the choice of Steins;Gate. El Psy Kongroo!',
+          tag: 'TEAM',
+        });
+      }
+      if (kurisu) {
+        setTimeout(() => {
+          groupChat.postAgentMessage({
+            agent: kurisu,
+            mention: 'Okabe',
+            text: isZero
+              ? '[Amadeus Kurisu]: Welcome back, Hououin Kyouma... I knew you were still in there.'
+              : 'Honestly, how many times are you going to do that pose in the lab?!',
+            tag: 'CHAT',
+          });
+        }, 1100);
+      }
+      if (daru) {
+        setTimeout(() => {
+          groupChat.postAgentMessage({
+            agent: daru,
+            text: isZero ? 'Whoa—Okarin is BACK! Firing up the X68000!' : 'Classic Okarin. 10/10 chuuni form.',
+            tag: 'TEAM',
+          });
+        }, 2100);
+      }
+    }
+  },
+});
+
+function triggerKurisuCutscene() {
+  if (!steinsGatePlugin.isEnabled() || !kurisuCutscene) return;
+  if (kyoumaCutscene && kyoumaCutscene.isPlaying()) kyoumaCutscene.skip();
+  if (activeTab !== 'office') switchTab('office');
+  const kurisu = [...entities.values()].find((e) => e.avatarIndex === 0 || e.id === 'resident-kurisu');
+  const nowSec = performance.now() / 1000;
+  if (kurisu) {
+    kurisu.facing = 'down';
+    kurisu.waveUntil = nowSec + 2.0;
+    renderer.spawnPixelSparks(kurisu.x, kurisu.y - 16, activeWorldline === 'sg0' ? '#5ce1e6' : '#ff7a9e', 14);
+  }
+  kurisuCutscene.start(activeWorldline, activeTab === 'office');
+}
+
+kurisuCutscene = new KurisuCutscene({
+  sfx,
+  onFinish: ({ worldline, skipped }) => {
+    const nowSec = performance.now() / 1000;
+    const okabe = entities.get('resident-okabe');
+    const kurisu = [...entities.values()].find((e) => e.avatarIndex === 0 || e.id === 'resident-kurisu');
+    const daru = entities.get('resident-daru');
+    const isZero = worldline === 'sg0';
+
+    if (kurisu) {
+      kurisu.waveUntil = nowSec + 1.6;
+      kurisu.socialBubble = {
+        text: isZero ? '[Amadeus]: Online.' : 'Tina mo kinshi!!',
+        style: 'chat',
+        until: nowSec + 3.4,
+      };
+      renderer.spawnPixelSparks(kurisu.x, kurisu.y - 18, isZero ? '#7ef2ff' : '#ff9ec2', 14);
+      renderer.spawnParticle(kurisu.x - 24, kurisu.y - 30, isZero ? 'AMADEUS [OK]' : 'TINA MO KINSHI!', isZero ? '#7ef2ff' : '#ff9ec2', 'spark');
+    }
+
+    if (!skipped && groupChat) {
+      if (kurisu) {
+        groupChat.postAgentMessage({
+          agent: kurisu,
+          mention: 'Okabe',
+          text: isZero
+            ? '[Amadeus Kurisu]: Even on 1.130205%, "-tina" is still forbidden, Okabe.'
+            : 'Seriously, stop calling me Christina or The Zombie! Now get back to work, Assistant!',
+          tag: 'TEAM',
+        });
+      }
+      if (okabe) {
+        setTimeout(() => {
+          groupChat.postAgentMessage({
+            agent: okabe,
+            mention: 'Kurisu',
+            text: isZero
+              ? 'Heh... even as Amadeus, you still yell at me the same way, Kurisu.'
+              : 'Fwahaha! That tsundere impression of Hououin Kyouma was magnificent, Christina!',
+            tag: 'CHAT',
+          });
+        }, 1100);
+      }
+      if (daru) {
+        setTimeout(() => {
+          groupChat.postAgentMessage({
+            agent: daru,
+            text: 'Makise-shi doing the Kyouma laugh... blessed timeline confirmed.',
+            tag: 'TEAM',
+          });
+        }, 2100);
+      }
+    }
+  },
+});
+
+labVisitors = new LabVisitorDirector({
+  renderer,
+  sfx,
+  setEntityTarget,
+  tileCenter,
+  onChatEvent: (ev) => {
+    if (!groupChat || !ev) return;
+    if (ev.kind === 'system') groupChat.postSystem(ev.text);
+    else if (ev.kind === 'message') groupChat.postAgentMessage(ev);
+  },
+  onRewardCoins: (amount) => {
+    aquarium.data.coins = Math.min(99999, (aquarium.data.coins || 0) + amount);
+    aquarium.scheduleSave();
+    updateAquariumUI(aquarium.data);
+  },
+  onRosterChange: () => updateOfficeUI(),
+});
+
 function applyWorldline(nextWl, reason = '', animate = true) {
-  const normalized = nextWl === 'sg0' ? 'sg0' : 'sg';
+  const sgOn = steinsGatePlugin.isEnabled();
+  const normalized = sgOn && nextWl === 'sg0' ? 'sg0' : 'sg';
   const changed = normalized !== activeWorldline;
   activeWorldline = normalized;
   const isZero = activeWorldline === 'sg0';
@@ -766,8 +1042,9 @@ function applyWorldline(nextWl, reason = '', animate = true) {
 
   interactions.setWorldline(activeWorldline);
   groupChat.setWorldline(activeWorldline);
+  if (labVisitors) labVisitors.setWorldline(activeWorldline);
 
-  if (changed && animate) {
+  if (sgOn && changed && animate) {
     renderer.triggerReadingSteiner(activeWorldline);
     if (activeTab === 'office') sfx.readingSteiner(isZero);
 
@@ -840,17 +1117,36 @@ async function requestWorldlineShift(target = 'toggle', manual = true, reason = 
   applyWorldline(fallback, reason, true);
 }
 
-const LAB_INTERACTIVE_PROPS = [
-  { type: 'lab_coffee_table', x: 1,  y: 5, w: 3, h: 1, accent: '#ff9c42' },
-  { type: 'phonewave_bench',  x: 6,  y: 4, w: 3, h: 2, accent: '#64e38c' },
-  { type: 'lab_crt_fridge',   x: 1,  y: 7, w: 1, h: 2, accent: '#5ce1e6' },
-  { type: 'lab_whiteboard',   x: 5,  y: 1, w: 5, h: 2, accent: '#ffbd59' },
-  { type: 'lab_shelf',        x: 11, y: 7, w: 2, h: 2, accent: '#c89bff' },
-];
+let femmeDrinkToggle = 0;
+function triggerFemmeDrink(nowSec, chatAnnounce = true) {
+  if (!femmeBarPlugin.isEnabled()) return;
+  const femme = entities.get('resident-femme');
+  if (activeTab === 'office') {
+    sfx.barPour();
+    sfx.femmeVoice(femmeDrinkToggle++ % 3 === 2 ? 'darling' : 'kanpai', true);
+  }
+  if (!femme) return;
+  femme.drunkUntil = nowSec + 10.5;
+  femme.status = 'idle';
+  femme.seated = false;
+  femme.waveUntil = nowSec + 1.1;
+  const line = FEMME_DRUNK_LINES[Math.floor(Math.random() * FEMME_DRUNK_LINES.length)];
+  femme.detail = 'Drunken Goddess Reflux~ *hic*';
+  femme.socialBubble = { text: line, style: 'chat', until: nowSec + 4.2 };
+  renderer.spawnPixelSparks(femme.x, femme.y - 14, '#ff6ec7', 12);
+  renderer.spawnParticle(femme.x - 16, femme.y - 28, 'REFLUX~!', '#ff85d4', 'spark');
+  if (chatAnnounce && groupChat) {
+    groupChat.postAgentMessage({ agent: femme, text: line, tag: 'CAFE' });
+  }
+}
 
 function findLabPropAt(wx, wy) {
   const isZero = activeWorldline === 'sg0';
-  for (const p of LAB_INTERACTIVE_PROPS) {
+  const props = [
+    ...steinsGatePlugin.getInteractiveProps(),
+    ...femmeBarPlugin.getInteractiveProps(),
+  ];
+  for (const p of props) {
     const x0 = p.x * TILE;
     const y0 = p.type === 'lab_whiteboard' ? 6 : p.y * TILE;
     const x1 = (p.x + p.w) * TILE;
@@ -868,6 +1164,8 @@ function findLabPropAt(wx, wy) {
           ? 'OPERATION SKULD BOARD · LAB BRIEFING'
           : 'WORLDLINE BOARD · LAB ROUND TABLE',
         lab_shelf: 'FUTURE GADGETS & LAB COAT · INSPECT',
+        bar_counter: 'REFLUX BAR · POUR PINK ELIXIR FOR FEMME SOULE',
+        bar_jukebox: 'REFLUX JUKEBOX · SPIN MIDNIGHT JAZZ',
       };
       return { ...p, label: labels[p.type] };
     }
@@ -879,6 +1177,26 @@ function interactWithLabProp(prop, nowSec) {
   if (!prop) return;
   const cx = (prop.x + prop.w / 2) * TILE;
   const cy = prop.y * TILE;
+  if (prop.type === 'bar_counter') {
+    if (!femmeBarPlugin.isEnabled()) return;
+    renderer.spawnPixelSparks(cx, cy + 6, '#ff6ec7', 12);
+    renderer.spawnParticle(cx - 20, cy - 8, 'PINK ELIXIR!', '#ff85d4', 'spark');
+    triggerFemmeDrink(nowSec, true);
+    return;
+  }
+  if (prop.type === 'bar_jukebox') {
+    if (!femmeBarPlugin.isEnabled()) return;
+    if (activeTab === 'office') sfx.chimeJoin();
+    renderer.spawnPixelSparks(cx, cy + 4, '#ffcf70', 10);
+    renderer.spawnParticle(cx - 18, cy - 8, 'MIDNIGHT JAZZ', '#ffcf70', 'spark');
+    const femme = entities.get('resident-femme');
+    if (femme) {
+      femme.waveUntil = nowSec + 1.2;
+      femme.socialBubble = { text: 'Ooh, my favorite track~!', style: 'chat', until: nowSec + 3.2 };
+    }
+    return;
+  }
+  if (!steinsGatePlugin.isEnabled()) return;
   if (prop.type === 'lab_coffee_table') {
     requestWorldlineShift('toggle', true, activeWorldline === 'sg0' ? '' : 'Manual Divergence Meter shift');
     return;
@@ -930,29 +1248,34 @@ function syncSnapshot(rawSnapshot) {
 
     if (!ent) {
       const isLabRes = a.isResident && isFutureGadgetLabMember(a);
-      const spawnTile = isLabRes
-        ? (a.avatarIndex === 7
-          ? { x: 11, y: 5 }
-          : a.avatarIndex === 6
-            ? { x: 7, y: 6 }
-            : { x: 3, y: 9 })
-        : ZONES.door;
+      const isBarRes = a.isResident && (a.role === 'bar_femme' || a.avatarIndex === 12);
+      const spawnTile = isBarRes
+        ? { x: 40, y: 4 }
+        : isLabRes
+          ? (a.avatarIndex === 7
+            ? { x: 10, y: 9 }
+            : a.avatarIndex === 6
+              ? { x: 7, y: 6 }
+              : { x: 2, y: 9 })
+          : ZONES.door;
       const spawnPos = tileCenter(spawnTile.x, spawnTile.y);
       ent = {
         ...a,
-        x: spawnPos.x + (isLabRes ? 0 : (Math.random() * 8 - 4)),
+        x: spawnPos.x + ((isLabRes || isBarRes) ? 0 : (Math.random() * 8 - 4)),
         y: spawnPos.y,
         path: [],
         walking: false,
         atDestination: false,
-        facing: 'up',
-        targetFacing: 'up',
+        facing: isBarRes ? 'down' : 'up',
+        targetFacing: isBarRes ? 'down' : 'up',
         seated: false,
         targetSeated: false,
         assignedDesk: null,
-        zone: isLabRes ? 'architect' : 'foyer',
+        zone: isBarRes ? 'reflux_bar' : isLabRes ? 'architect' : 'foyer',
         actionCount: 0,
         loungeSpotIdx: Math.floor(Math.random() * ZONES.loungeSpots.length),
+        barSpotIdx: 0,
+        drunkUntil: 0,
         labSpotIdx: 0,
         wanderTimer: 7 + Math.random() * 7,
         socialLock: false,
@@ -969,8 +1292,8 @@ function syncSnapshot(rawSnapshot) {
     } else {
       const prevStatus = ent.status;
       const prevDetail = ent.detail;
-      // Preserve live autonomous Future Gadget Lab status/detail for Okabe & Daru residents
-      if (a.isResident && (a.role === 'lab_okabe' || a.role === 'lab_daru')) {
+      // Preserve live autonomous resident status/detail for Okabe, Daru & Femme Soule
+      if (a.isResident && (a.role === 'lab_okabe' || a.role === 'lab_daru' || a.role === 'bar_femme')) {
         Object.assign(ent, a, { status: ent.status, detail: ent.detail });
       } else {
         Object.assign(ent, a);
@@ -1008,6 +1331,8 @@ function syncSnapshot(rawSnapshot) {
   }
 
   for (const id of [...entities.keys()]) {
+    const existing = entities.get(id);
+    if (existing && existing.isVisitor) continue;
     if (!incomingIds.has(id)) {
       interactions.endInteractionFor(id, entities);
       entities.delete(id);
@@ -1024,7 +1349,9 @@ function syncSnapshot(rawSnapshot) {
 }
 
 function updateOfficeUI() {
-  const list = latestSnapshot.agents || [];
+  const baseList = latestSnapshot.agents || [];
+  const activeVisitor = labVisitors ? labVisitors.getActiveEntity(entities) : null;
+  const list = activeVisitor ? [...baseList, activeVisitor] : baseList;
   const busyCount = list.filter((a) => !['idle', 'done', 'leaving'].includes(a.status)).length;
 
   statAgents.textContent = String(list.length);
@@ -1053,13 +1380,13 @@ function updateOfficeUI() {
   } else {
     for (const a of list) {
       const item = document.createElement('div');
-      item.className = `roster-item${a.id === selectedId ? ' selected' : ''}`;
+      item.className = `roster-item${a.isVisitor ? ' visitor-item' : ''}${a.id === selectedId ? ' selected' : ''}`;
       item.innerHTML = `
         <div>
-          <div class="roster-name">${escapeHtml(a.name)}</div>
+          <div class="roster-name">${escapeHtml(a.name)}${a.isVisitor ? ' · VISITOR' : ''}</div>
           <div class="roster-detail">${escapeHtml(a.detail || a.project)}</div>
         </div>
-        <span class="status-pill st-${escapeHtml(a.status)}">${escapeHtml(a.status)}</span>
+        <span class="status-pill st-${escapeHtml(a.status)}">${escapeHtml(a.isVisitor ? (a.labNo || 'EVENT') : a.status)}</span>
       `;
       item.addEventListener('click', () => selectAgent(a.id));
       rosterList.appendChild(item);
@@ -1096,12 +1423,12 @@ function selectAgent(id) {
 }
 
 function renderInspector() {
-  const agent = (latestSnapshot.agents || []).find((a) => a.id === selectedId);
+  const ent = entities.get(selectedId);
+  const agent = (latestSnapshot.agents || []).find((a) => a.id === selectedId) || (ent && ent.isVisitor ? ent : null);
   if (!agent) {
     inspector.hidden = true;
     return;
   }
-  const ent = entities.get(selectedId);
   const uptimeSec = Math.max(1, Math.floor((Date.now() - agent.startedAt) / 1000));
   const uptimeStr = uptimeSec >= 60 ? `${Math.floor(uptimeSec / 60)}m ${uptimeSec % 60}s` : `${uptimeSec}s`;
 
@@ -1111,38 +1438,89 @@ function renderInspector() {
   }).join('') || '<div>No recent actions</div>';
 
   inspectorBody.innerHTML = `
-    <div class="insp-row"><span class="insp-key">Name</span><span>${escapeHtml(agent.name)} (${escapeHtml(agent.role)})</span></div>
+    <div class="insp-row"><span class="insp-key">Name</span><span>${escapeHtml(agent.name)} (${escapeHtml(agent.labNo || agent.role)})</span></div>
     <div class="insp-row"><span class="insp-key">Room</span><span style="text-transform:uppercase">${escapeHtml(ent?.zone || 'office')}</span></div>
     <div class="insp-row"><span class="insp-key">Project</span><span>${escapeHtml(agent.project)}</span></div>
-    <div class="insp-row"><span class="insp-key">Status</span><span class="status-pill st-${escapeHtml(agent.status)}">${escapeHtml(agent.status)}</span></div>
+    <div class="insp-row"><span class="insp-key">Status</span><span class="status-pill st-${escapeHtml(agent.status)}">${escapeHtml(agent.isVisitor ? 'SPECIAL EVENT' : agent.status)}</span></div>
     <div class="insp-row"><span class="insp-key">Action</span><span>${escapeHtml(agent.detail || '—')}</span></div>
     <div class="insp-row"><span class="insp-key">Session</span><span>${escapeHtml(agent.source)} · ${uptimeStr}</span></div>
     <div class="insp-hist">${histHtml}</div>
   `;
 
-  if (entities.size >= 2) {
+  if (agent.isVisitor && labVisitors) {
     const actionsRow = document.createElement('div');
     actionsRow.style.display = 'flex';
     actionsRow.style.gap = '6px';
     actionsRow.style.marginTop = '8px';
 
-    const btnPair = document.createElement('button');
-    btnPair.className = 'px-btn';
-    btnPair.textContent = 'PAIR UP';
-    btnPair.title = 'Send a teammate over to pair & review';
-    btnPair.addEventListener('click', () => {
-      interactions.triggerManualPair(agent.id, entities, performance.now() / 1000, activeTab === 'office');
+    const btnChat = document.createElement('button');
+    btnChat.className = 'px-btn btn-visitor';
+    btnChat.textContent = 'CHAT SCENE';
+    btnChat.title = 'Spark a Steins;Gate dialogue with the Future Gadget Lab!';
+    btnChat.addEventListener('click', () => {
+      labVisitors.triggerInstantInteraction(entities, performance.now() / 1000, activeTab === 'office');
     });
 
-    const btnNote = document.createElement('button');
-    btnNote.className = 'px-btn';
-    btnNote.textContent = 'SEND NOTE';
-    btnNote.title = 'Toss a pixel note packet to a teammate';
-    btnNote.addEventListener('click', () => {
-      interactions.triggerManualNote(agent.id, entities, performance.now() / 1000, activeTab === 'office');
+    const btnBye = document.createElement('button');
+    btnBye.className = 'px-btn';
+    btnBye.textContent = 'WAVE BYE';
+    btnBye.title = 'Send visitor off warmly (+5 studio coins)';
+    btnBye.addEventListener('click', () => {
+      labVisitors.dismissVisitor(entities, performance.now() / 1000, activeTab === 'office');
     });
 
-    actionsRow.append(btnPair, btnNote);
+    actionsRow.append(btnChat, btnBye);
+    inspectorBody.appendChild(actionsRow);
+  } else if (entities.size >= 2 || agent.role === 'bar_femme' || agent.avatarIndex === 12) {
+    const actionsRow = document.createElement('div');
+    actionsRow.style.display = 'flex';
+    actionsRow.style.gap = '6px';
+    actionsRow.style.marginTop = '8px';
+
+    if (entities.size >= 2) {
+      const btnPair = document.createElement('button');
+      btnPair.className = 'px-btn';
+      btnPair.textContent = 'PAIR UP';
+      btnPair.title = 'Send a teammate over to pair & review';
+      btnPair.addEventListener('click', () => {
+        interactions.triggerManualPair(agent.id, entities, performance.now() / 1000, activeTab === 'office');
+      });
+
+      const btnNote = document.createElement('button');
+      btnNote.className = 'px-btn';
+      btnNote.textContent = 'SEND NOTE';
+      btnNote.title = 'Toss a pixel note packet to a teammate';
+      btnNote.addEventListener('click', () => {
+        interactions.triggerManualNote(agent.id, entities, performance.now() / 1000, activeTab === 'office');
+      });
+
+      actionsRow.append(btnPair, btnNote);
+    }
+    if (femmeBarPlugin.isEnabled() && (agent.role === 'bar_femme' || agent.avatarIndex === 12)) {
+      const btnDrink = document.createElement('button');
+      btnDrink.className = 'px-btn btn-plugin-bar active';
+      btnDrink.textContent = 'POUR DRINK!';
+      btnDrink.title = 'Serve Femme Soule a Reflux Pink Elixir (triggers drunk animation!)';
+      btnDrink.addEventListener('click', () => triggerFemmeDrink(performance.now() / 1000, true));
+      actionsRow.appendChild(btnDrink);
+    }
+    if (steinsGatePlugin.isEnabled()) {
+      if (agent.role === 'lab_okabe' || agent.avatarIndex === 6) {
+        const btnSpeech = document.createElement('button');
+        btnSpeech.className = 'px-btn btn-kyouma';
+        btnSpeech.textContent = 'KYOUMA!';
+        btnSpeech.title = 'Play Okabe\'s animated Hououin Kyouma cutscene!';
+        btnSpeech.addEventListener('click', () => triggerKyoumaCutscene());
+        actionsRow.appendChild(btnSpeech);
+      } else if (agent.role === 'lead' || agent.avatarIndex === 0) {
+        const btnKurisuScene = document.createElement('button');
+        btnKurisuScene.className = 'px-btn btn-kurisu';
+        btnKurisuScene.textContent = 'KURISU!';
+        btnKurisuScene.title = 'Play Makise Kurisu\'s animated cutscene!';
+        btnKurisuScene.addEventListener('click', () => triggerKurisuCutscene());
+        actionsRow.appendChild(btnKurisuScene);
+      }
+    }
     inspectorBody.appendChild(actionsRow);
   }
 }
@@ -1347,8 +1725,11 @@ function updateArcadeUI(snap) {
     if (g.id === snap.currentGameId) {
       tag.textContent = 'PLAYING';
       tag.style.color = '#64e38c';
-    } else {
+    } else if (g.type === 'canvas') {
       tag.textContent = `HI ${snap.scores[g.id] || 0}`;
+    } else {
+      tag.textContent = 'RPG';
+      tag.style.color = g.accent;
     }
 
     top.append(title, tag);
@@ -1386,6 +1767,7 @@ function updateArcadeUI(snap) {
 function switchTab(tab, opts = {}) {
   const prevTab = activeTab;
   activeTab = tab;
+  document.body.dataset.tab = tab;
   const isOffice = tab === 'office';
   const isAquarium = tab === 'aquarium';
   const isArcade = tab === 'arcade';
@@ -1393,6 +1775,20 @@ function switchTab(tab, opts = {}) {
   if (!isOffice) {
     fishTankHovered = false;
     hoveredArcade = null;
+    hoveredDoor = null;
+    hoveredPlaqueId = null;
+  }
+
+  if (roomZoomBar) roomZoomBar.hidden = !isOffice;
+
+  // Trigger crisp stage & sidebar transition animation on view change
+  if (prevTab !== tab) {
+    const stageWrap = document.getElementById('stage-wrap');
+    if (stageWrap) {
+      stageWrap.classList.remove('stage-switching');
+      void stageWrap.offsetWidth;
+      stageWrap.classList.add('stage-switching');
+    }
   }
 
   canvas.hidden = isArcade;
@@ -1406,6 +1802,9 @@ function switchTab(tab, opts = {}) {
   btnDemo.hidden = !isOffice;
   btnSpawn.hidden = !isOffice;
   if (btnHuddle) btnHuddle.hidden = !isOffice;
+  if (btnVisit) btnVisit.hidden = !isOffice;
+  if (btnKyouma) btnKyouma.hidden = !isOffice;
+  if (btnKurisu) btnKurisu.hidden = !isOffice;
   if (btnBackOffice) btnBackOffice.hidden = isOffice;
   btnFeed.hidden = !isAquarium;
   if (btnGoldenTreat) btnGoldenTreat.hidden = !isAquarium;
@@ -1438,7 +1837,12 @@ if (btnArcadeScanlines) btnArcadeScanlines.addEventListener('click', () => arcad
 if (btnArcadeSound) btnArcadeSound.addEventListener('click', () => arcade.toggleMute());
 if (btnArcadeFocus) {
   btnArcadeFocus.addEventListener('click', () => {
-    arcadeCanvasEl?.focus();
+    if (arcade.currentGameId === 'pokemon') {
+      arcadeIframeEl?.focus();
+      arcade.postToIframe({ type: 'arcade:focus' });
+    } else {
+      arcadeCanvasEl?.focus();
+    }
   });
 }
 if (btnHuddle) {
@@ -1449,15 +1853,83 @@ if (btnHuddle) {
     }
   });
 }
+if (btnVisit) {
+  btnVisit.addEventListener('click', () => {
+    if (!labVisitors) return;
+    const res = labVisitors.startVisit(null, entities, performance.now() / 1000, activeTab === 'office', true);
+    if (res && res.visitor && btnVisit) {
+      btnVisit.textContent = res.action === 'spawned' ? `${res.visitor.shortName.toUpperCase()}!` : 'LAB VISIT';
+      setTimeout(() => { if (btnVisit) btnVisit.textContent = 'LAB VISIT'; }, 2400);
+    }
+  });
+}
+if (btnKyouma) {
+  btnKyouma.addEventListener('click', () => {
+    triggerKyoumaCutscene();
+  });
+}
+if (btnKurisu) {
+  btnKurisu.addEventListener('click', () => {
+    triggerKurisuCutscene();
+  });
+}
 window.addEventListener('keydown', (e) => {
+  const activeScene = (kyoumaCutscene && kyoumaCutscene.isPlaying())
+    ? kyoumaCutscene
+    : (kurisuCutscene && kurisuCutscene.isPlaying())
+      ? kurisuCutscene
+      : null;
+  if (activeScene) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      activeScene.skip();
+      return;
+    }
+    if (e.key === 'm' || e.key === 'M') {
+      e.preventDefault();
+      activeScene.toggleVoiceMute();
+      return;
+    }
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      activeScene.advance(activeTab === 'office');
+      return;
+    }
+  }
   if (e.key === 'Escape' && activeTab === 'aquarium') {
     switchTab('office');
   } else if (e.key === 'Escape' && e.shiftKey && activeTab === 'arcade') {
     switchTab('office');
+  } else if (activeTab === 'office') {
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+    if (e.key === 'Escape' && renderer.camera.targetZoom > 1.04) {
+      e.preventDefault();
+      renderer.resetZoom();
+      syncRoomZoomUI(true);
+      sfx.softClick();
+    } else if (e.key === '0') {
+      renderer.resetZoom();
+      syncRoomZoomUI(true);
+      sfx.softClick();
+    } else if (e.key >= '1' && e.key <= '9') {
+      const idx = Number(e.key) - 1;
+      const rooms = getZoomableRooms();
+      if (rooms[idx]) {
+        focusRoomZoom(rooms[idx].id, true);
+      }
+    } else if (e.key === '+' || e.key === '=') {
+      renderer.zoomBy(0.35);
+      syncRoomZoomUI(true);
+    } else if (e.key === '-' || e.key === '_') {
+      renderer.zoomBy(-0.35);
+      syncRoomZoomUI(true);
+    }
   }
 });
 if (provClaudeBtn) provClaudeBtn.addEventListener('click', () => setProvider('claude', true));
 if (provAgyBtn) provAgyBtn.addEventListener('click', () => setProvider('agy', true));
+if (provOpencodeBtn) provOpencodeBtn.addEventListener('click', () => setProvider('opencode', true));
 setProvider(activeProvider, false);
 
 decorGrid.querySelectorAll('[data-decor]').forEach((btn) => {
@@ -1526,7 +1998,34 @@ function tick(now) {
         ent.y += (dy / dist) * walkSpeed * dt;
         ent.walking = true;
       }
-    } else if (!ent.socialLock && (ent.role === 'lab_okabe' || ent.role === 'lab_daru')) {
+    } else if (femmeBarPlugin.isEnabled() && !ent.socialLock && (ent.role === 'bar_femme' || ent.avatarIndex === 12) && ZONES.femmeSpots.length > 0) {
+      ent.wanderTimer -= dt;
+      if (ent.wanderTimer <= 0) {
+        ent.barSpotIdx = ((ent.barSpotIdx || 0) + 1) % ZONES.femmeSpots.length;
+        const sp = ZONES.femmeSpots[ent.barSpotIdx];
+        ent.detail = sp.detail;
+        if (sp.activity === 'drunk') {
+          ent.drunkUntil = t + 9.5;
+          ent.status = 'idle';
+          ent.wanderTimer = 10 + Math.random() * 5;
+          const line = FEMME_DRUNK_LINES[Math.floor(Math.random() * FEMME_DRUNK_LINES.length)];
+          ent.socialBubble = { text: line, style: 'chat', until: t + 3.6 };
+        } else if (sp.activity === 'read') {
+          ent.drunkUntil = 0;
+          ent.status = 'reading';
+          ent.wanderTimer = 10 + Math.random() * 7;
+        } else {
+          ent.drunkUntil = 0;
+          ent.status = sp.activity === 'booth' ? 'idle' : 'planning';
+          ent.wanderTimer = 10 + Math.random() * 7;
+          if (Math.random() < 0.35) {
+            const line = FEMME_SOBER_LINES[Math.floor(Math.random() * FEMME_SOBER_LINES.length)];
+            ent.socialBubble = { text: line, style: 'chat', until: t + 3.2 };
+          }
+        }
+        setEntityTarget(ent, chooseTargetForAgent(ent));
+      }
+    } else if (steinsGatePlugin.isEnabled() && !ent.socialLock && (ent.role === 'lab_okabe' || ent.role === 'lab_daru') && ZONES.okabeSpots.length > 0 && ZONES.daruSpots.length > 0) {
       ent.wanderTimer -= dt;
       if (ent.wanderTimer <= 0) {
         const isZero = activeWorldline === 'sg0';
@@ -1582,6 +2081,9 @@ function tick(now) {
 
   // Update social interactions (waves, desk pair reviews, lounge banter, huddles, cat petting)
   interactions.update(entities, cat, dt, t, activeTab === 'office');
+  if (labVisitors) labVisitors.update(entities, dt, t, activeTab === 'office');
+  if (kyoumaCutscene) kyoumaCutscene.update(dt, activeTab === 'office');
+  if (kurisuCutscene) kurisuCutscene.update(dt, activeTab === 'office');
   if (groupChat) groupChat.tick(t);
 
   // Office Cat AI (wanders on expanded Cafe Lounge woven rug)
@@ -1605,21 +2107,28 @@ function tick(now) {
   }
 
   if (activeTab === 'office') {
+    const entityList = [...entities.values()];
+    renderer.updateDoors(entityList, dt, t, sfx, true);
     // Still gently simulate aquarium fish in the background!
     aquarium.update(dt, t);
     renderer.render({
-      entities: [...entities.values()],
+      entities: entityList,
       cat,
       selectedId,
       hoveredId,
       fishTankHovered,
       hoveredArcade,
       hoveredLabProp,
+      hoveredDoor,
+      hoveredPlaqueId,
       fishList: aquarium.data.fish || [],
       socialLinks: interactions.getActiveLinks(entities),
+      kyoumaCutscene,
+      kurisuCutscene,
       t,
       dt,
     });
+    syncRoomZoomUI(false);
   } else if (activeTab === 'aquarium') {
     aquarium.render(t, dt);
   } else if (activeTab === 'arcade') {
@@ -1646,13 +2155,41 @@ function findAgentAt(wx, wy) {
 
 canvas.addEventListener('mousemove', (e) => {
   if (activeTab === 'office') {
+    if (panDrag.active) {
+      const dx = e.clientX - panDrag.lastX;
+      const dy = e.clientY - panDrag.lastY;
+      if (Math.hypot(e.clientX - panDrag.startX, e.clientY - panDrag.startY) > 5) {
+        panDrag.moved = true;
+        canvas.classList.add('is-panning');
+      }
+      if (panDrag.moved) {
+        renderer.panByScreenDelta(dx, dy);
+        syncRoomZoomUI(false);
+      }
+      panDrag.lastX = e.clientX;
+      panDrag.lastY = e.clientY;
+      return;
+    }
+    const plaque = renderer.findPlaqueAtScreen(e.clientX, e.clientY);
+    hoveredPlaqueId = plaque ? plaque.id : null;
+    if (plaque) {
+      hoveredId = null;
+      fishTankHovered = false;
+      hoveredArcade = null;
+      hoveredLabProp = null;
+      hoveredDoor = null;
+      canvas.style.cursor = 'pointer';
+      return;
+    }
     const { x, y } = renderer.screenToWorld(e.clientX, e.clientY);
     const hit = findAgentAt(x, y);
     hoveredId = hit ? hit.id : null;
     fishTankHovered = !hit && isInsideFishTank(x, y);
     hoveredArcade = (!hit && !fishTankHovered) ? findArcadeAt(x, y) : null;
     hoveredLabProp = (!hit && !fishTankHovered && !hoveredArcade) ? findLabPropAt(x, y) : null;
-    canvas.style.cursor = (hit || fishTankHovered || hoveredArcade || hoveredLabProp) ? 'pointer' : 'default';
+    hoveredDoor = (!hit && !fishTankHovered && !hoveredArcade && !hoveredLabProp) ? renderer.findDoorAt(x, y) : null;
+    const interactive = Boolean(hit || fishTankHovered || hoveredArcade || hoveredLabProp || hoveredDoor);
+    canvas.style.cursor = interactive ? 'pointer' : (renderer.camera.zoom > 1.04 ? 'grab' : 'default');
   } else if (activeTab === 'aquarium') {
     const { x, y } = aquarium.screenToWorld(e.clientX, e.clientY);
     const hit = aquarium.handleHover(x, y);
@@ -1665,26 +2202,93 @@ canvas.addEventListener('mousemove', (e) => {
 });
 
 canvas.addEventListener('mousedown', (e) => {
+  if (activeTab === 'office') {
+    if (e.button === 0 && renderer.camera.zoom > 1.04) {
+      panDrag = {
+        active: true,
+        moved: false,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+      };
+    }
+    return;
+  }
   if (activeTab !== 'aquarium') return;
   const { x, y } = aquarium.screenToWorld(e.clientX, e.clientY);
   aquarium.handlePointerDown(x, y);
 });
 
 window.addEventListener('mouseup', () => {
+  if (panDrag.active) {
+    panDrag.active = false;
+    canvas.classList.remove('is-panning');
+  }
   aquarium.handlePointerUp();
 });
 
 canvas.addEventListener('mouseleave', () => {
+  hoveredPlaqueId = null;
+  if (panDrag.active) {
+    panDrag.active = false;
+    canvas.classList.remove('is-panning');
+  }
   aquarium.pointer.inside = false;
   aquarium.handlePointerUp();
 });
 
+canvas.addEventListener('wheel', (e) => {
+  if (activeTab !== 'office') return;
+  if ((kyoumaCutscene && kyoumaCutscene.isPlaying()) || (kurisuCutscene && kurisuCutscene.isPlaying())) return;
+  e.preventDefault();
+  const pt = renderer.screenToWorld(e.clientX, e.clientY);
+  const step = e.deltaY < 0 ? 0.3 : -0.3;
+  renderer.zoomBy(step, pt.x, pt.y);
+  syncRoomZoomUI(true);
+}, { passive: false });
+
+canvas.addEventListener('dblclick', (e) => {
+  if (activeTab !== 'office') return;
+  if ((kyoumaCutscene && kyoumaCutscene.isPlaying()) || (kurisuCutscene && kurisuCutscene.isPlaying())) return;
+  const { x, y } = renderer.screenToWorld(e.clientX, e.clientY);
+  if (findAgentAt(x, y) || isInsideFishTank(x, y) || findArcadeAt(x, y) || findLabPropAt(x, y) || renderer.findDoorAt(x, y)) return;
+  const room = renderer.findRoomAtWorld(x, y);
+  if (room) {
+    focusRoomZoom(room.id, true);
+  } else if (renderer.camera.targetZoom > 1.04) {
+    renderer.resetZoom();
+    syncRoomZoomUI(true);
+    sfx.softClick();
+  }
+});
+
 canvas.addEventListener('click', (e) => {
   if (activeTab === 'office') {
+    if (panDrag.moved) {
+      panDrag.moved = false;
+      return;
+    }
+    if (kyoumaCutscene && kyoumaCutscene.isPlaying()) {
+      kyoumaCutscene.advance(true);
+      return;
+    }
+    if (kurisuCutscene && kurisuCutscene.isPlaying()) {
+      kurisuCutscene.advance(true);
+      return;
+    }
+    const plaque = renderer.findPlaqueAtScreen(e.clientX, e.clientY);
+    if (plaque) {
+      focusRoomZoom(plaque.id, true);
+      return;
+    }
     const { x, y } = renderer.screenToWorld(e.clientX, e.clientY);
     const hit = findAgentAt(x, y);
     if (hit) {
       selectAgent(hit.id);
+      if (hit.role === 'bar_femme' || hit.avatarIndex === 12) {
+        sfx.femmeVoice('darling', true);
+      }
     } else if (isInsideFishTank(x, y)) {
       switchTab('aquarium');
     } else {
@@ -1696,9 +2300,14 @@ canvas.addEventListener('click', (e) => {
         if (labProp) {
           interactWithLabProp(labProp, performance.now() / 1000);
         } else {
-          selectedId = null;
-          inspector.hidden = true;
-          updateOfficeUI();
+          const door = renderer.findDoorAt(x, y);
+          if (door) {
+            renderer.toggleDoor(door.id, performance.now() / 1000, sfx, true);
+          } else {
+            selectedId = null;
+            inspector.hidden = true;
+            updateOfficeUI();
+          }
         }
       }
     }
@@ -1718,9 +2327,148 @@ let themeIdx = 0;
 
 if (btnWorldline) {
   btnWorldline.addEventListener('click', () => {
+    if (!steinsGatePlugin.isEnabled()) return;
     requestWorldlineShift('toggle', true, activeWorldline === 'sg0' ? '' : 'Manual Divergence Meter shift');
   });
 }
+
+// --- Steins;Gate Plugin Live Switcher (ON = Future Gadget Lab | OFF = Normal Office) ---
+function applySteinsGatePlugin(enabled, opts = {}) {
+  const on = Boolean(enabled);
+  document.body.dataset.pluginSg = on ? 'on' : 'off';
+
+  if (btnPluginSg) {
+    btnPluginSg.classList.toggle('active', on);
+    btnPluginSg.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btnPluginSg.title = on
+      ? 'Steins;Gate Plugin: ON (Future Gadget Lab) — Click to switch to Normal Office'
+      : 'Steins;Gate Plugin: OFF (Normal Office) — Click to enable Future Gadget Lab';
+  }
+  if (pluginSgLbl) {
+    pluginSgLbl.textContent = on ? 'S;G: ON' : 'S;G: OFF';
+  }
+
+  if (!on) {
+    hoveredLabProp = null;
+    if (kyoumaCutscene && kyoumaCutscene.isPlaying()) kyoumaCutscene.skip();
+    if (kurisuCutscene && kurisuCutscene.isPlaying()) kurisuCutscene.skip();
+  }
+
+  applyOfficeMapMode(on, femmeBarPlugin.isEnabled());
+  renderer.setSteinsGateEnabled(on);
+  interactions.setSteinsGateEnabled(on);
+  groupChat.setSteinsGateEnabled(on);
+  if (labVisitors) labVisitors.setSteinsGateEnabled(on, entities);
+
+  if (!on) {
+    applyWorldline('sg', '', false);
+  } else if (latestRawSnapshot?.worldline) {
+    applyWorldline(latestRawSnapshot.worldline, latestRawSnapshot.worldlineReason || '', false);
+  }
+
+  reconcileAgentsAfterPluginChange();
+  renderRoomZoomBar();
+
+  if (opts.announce && groupChat) {
+    groupChat.postSystem(
+      on
+        ? 'Plugin [Steins;Gate] enabled — Welcome back to Future Gadget Lab #001!'
+        : 'Plugin [Steins;Gate] disabled — Switched to Normal Office mode.',
+    );
+  }
+}
+
+// --- Drunken Goddess Reflux — Femme Soule's Bar Plugin Live Switcher (independent of S;G plugin!) ---
+function applyFemmeBarPlugin(enabled, opts = {}) {
+  const on = Boolean(enabled);
+  document.body.dataset.pluginBar = on ? 'on' : 'off';
+
+  if (btnPluginBar) {
+    btnPluginBar.classList.toggle('active', on);
+    btnPluginBar.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btnPluginBar.title = on
+      ? "Femme Soule's Bar Plugin: ON — Click to close Reflux Bar wing"
+      : "Femme Soule's Bar Plugin: OFF — Click to open Femme Soule's Bar wing";
+  }
+  if (pluginBarLbl) {
+    pluginBarLbl.textContent = on ? 'BAR: ON' : 'BAR: OFF';
+  }
+
+  if (!on) {
+    hoveredLabProp = null;
+  }
+
+  applyOfficeMapMode(steinsGatePlugin.isEnabled(), on);
+  renderer.setFemmeBarEnabled(on);
+  reconcileAgentsAfterPluginChange();
+  renderRoomZoomBar();
+
+  if (opts.announce && groupChat) {
+    groupChat.postSystem(
+      on
+        ? "Plugin [Reflux Bar] enabled — Femme Soule's Bar is now open on the east wing!"
+        : "Plugin [Reflux Bar] disabled — East bar wing closed.",
+    );
+  }
+}
+
+function reconcileAgentsAfterPluginChange() {
+  deskAssignments.clear();
+  if (latestRawSnapshot) {
+    syncSnapshot(latestRawSnapshot);
+  }
+  for (const ent of entities.values()) {
+    const tx = Math.floor(ent.x / TILE);
+    const ty = Math.floor(ent.y / TILE);
+    const target = chooseTargetForAgent(ent);
+    if (!isWalkable(tx, ty)) {
+      const pos = tileCenter(target.tx, target.ty);
+      ent.x = pos.x;
+      ent.y = pos.y;
+      ent.path = [];
+      ent.walking = false;
+      ent.atDestination = true;
+      ent.facing = target.facing;
+      ent.targetFacing = target.facing;
+      ent.seated = Boolean(target.seated);
+      ent.targetSeated = Boolean(target.seated);
+      ent.zone = target.zone;
+      ent.assignedDesk = target.deskId;
+    } else {
+      setEntityTarget(ent, target);
+    }
+  }
+  if (selectedId && !entities.has(selectedId)) {
+    selectedId = null;
+    inspector.hidden = true;
+  } else if (selectedId) {
+    renderInspector();
+  }
+  updateOfficeUI();
+}
+
+if (btnPluginSg) {
+  btnPluginSg.addEventListener('click', () => {
+    const next = steinsGatePlugin.toggle();
+    applySteinsGatePlugin(next, { announce: true });
+    sfx.softClick();
+  });
+}
+
+if (btnPluginBar) {
+  btnPluginBar.addEventListener('click', () => {
+    const next = femmeBarPlugin.toggle();
+    applyFemmeBarPlugin(next, { announce: true });
+    if (next && activeTab === 'office') {
+      sfx.femmeVoice('intro', true);
+    } else {
+      sfx.softClick();
+    }
+  });
+}
+
+applySteinsGatePlugin(steinsGatePlugin.isEnabled(), { announce: false });
+applyFemmeBarPlugin(femmeBarPlugin.isEnabled(), { announce: false });
 
 btnTheme.addEventListener('click', () => {
   themeIdx = (themeIdx + 1) % THEMES.length;
@@ -1749,14 +2497,30 @@ btnSpawn.addEventListener('click', async () => {
 btnPanel.addEventListener('click', () => {
   sidePanel.classList.toggle('collapsed');
   btnPanel.classList.toggle('active', !sidePanel.classList.contains('collapsed'));
-  setTimeout(() => {
+  const syncSize = () => {
     if (activeTab === 'office') renderer.resize();
     else if (activeTab === 'aquarium') aquarium.resize();
     else if (activeTab === 'arcade') {
       arcade.resize();
+      arcade.postToIframe({ type: 'arcade:focus' });
     }
-  }, 40);
+  };
+  setTimeout(syncSize, 40);
+  setTimeout(syncSize, 260);
 });
+
+// Universal tactile pixel-pop click animation for every button & interactive card
+document.addEventListener('click', (ev) => {
+  const btn = ev.target && ev.target.closest
+    ? ev.target.closest('button, .arcade-card, .roster-item, .chip')
+    : null;
+  if (!btn || btn.disabled) return;
+  btn.classList.remove('ui-btn-pop');
+  void btn.offsetWidth;
+  btn.classList.add('ui-btn-pop');
+  clearTimeout(btn.__popTimer);
+  btn.__popTimer = setTimeout(() => btn.classList.remove('ui-btn-pop'), 260);
+}, true);
 
 btnCloseInspector.addEventListener('click', () => {
   selectedId = null;

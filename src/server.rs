@@ -58,6 +58,7 @@ pub async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
     // Start background watchers, usage tracker, and lifecycle sweeper
     ClaudeWatcher::spawn(Arc::clone(&hub));
     AgyWatcher::spawn(Arc::clone(&hub));
+    hub.attach_usage_tracker(Arc::clone(&usage));
     usage.spawn(Arc::clone(&hub));
 
     let hub_sweep = Arc::clone(&hub);
@@ -118,7 +119,7 @@ pub async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(addr).await?;
 
     println!("\n  [Agent Virtual Office (Rust)] running at http://127.0.0.1:{port}");
-    println!("  Watching Claude Code + Antigravity (CLI/App/IDE) sessions + hooks...\n");
+    println!("  Watching Claude Code + Antigravity (CLI/App/IDE) + OpenCode sessions + hooks...\n");
 
     let term_shutdown = Arc::clone(&term);
     let cli_shutdown = Arc::clone(&cli);
@@ -529,6 +530,8 @@ fn mime_for_path(path: &Path) -> &'static str {
         Some("ico") => "image/x-icon",
         Some("woff2") => "font/woff2",
         Some("wav") => "audio/wav",
+        Some("mp3") => "audio/mpeg",
+        Some("ogg") => "audio/ogg",
         _ => "application/octet-stream",
     }
 }

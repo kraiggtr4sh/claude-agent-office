@@ -1,14 +1,39 @@
+// C:\Users\lamng\claude-agent-office\public\office-map.js
+// JavaScript (ESM) / office-map.js / Browser / claude-agent-office
 // 6-Wing Role-Based Indie Pixel Office Map & A* Pathfinding
 // Logical grid: 36 x 22 tiles @ 16px = 576 x 352 pixel world (expanded Cafe & Retro Arcade Lounge!)
+
+import {
+  WING1_STEINS_GATE,
+  WING1_NORMAL_OFFICE,
+  steinsGatePlugin,
+} from './plugins/steins-gate-plugin.js';
+import {
+  BAR_EXTRA_COLS,
+  BAR_WING_CONFIG,
+  femmeBarPlugin,
+} from './plugins/femme-bar-plugin.js';
 
 export const TILE = 16;
 export const COLS = 36;
 export const ROWS = 22;
-export const WORLD_W = COLS * TILE; // 576
+export const WORLD_W = COLS * TILE; // 576 (base office & aquarium width)
 export const WORLD_H = ROWS * TILE; // 352
 
-// Room bounds (used by renderer for distinct floors, room lighting & wall plaques)
-export const ROOMS = [
+let activeCols = COLS;
+let activeRows = ROWS;
+
+export function getMapBounds() {
+  return {
+    cols: activeCols,
+    rows: activeRows,
+    worldW: activeCols * TILE,
+    worldH: activeRows * TILE,
+  };
+}
+
+// Base rooms (Wing 1 is swapped by Steins;Gate plugin; Wing 7 Bar is appended by Femme Bar plugin)
+const BASE_ROOMS = [
   { id: 'architect', label: 'FUTURE GADGET LAB', accent: '#ff944d', x: 1,  y: 3,  w: 12, h: 7, floor: 'sg_lab' },
   { id: 'research',  label: 'LIBRARY NOOK',      accent: '#7bd389', x: 14, y: 3,  w: 8,  h: 7, floor: 'sage' },
   { id: 'devops',    label: 'BUILD BENCH',       accent: '#ff9b5e', x: 23, y: 3,  w: 12, h: 7, floor: 'slate' },
@@ -18,8 +43,10 @@ export const ROOMS = [
   { id: 'lounge',    label: 'CAFE & ARCADE',     accent: '#e8b074', x: 23, y: 12, w: 12, h: 9, floor: 'lounge' },
 ];
 
-// Interior partition wall segments (tile rectangles, solid for collision)
-export const PARTITION_WALLS = [
+export const ROOMS = [];
+
+// Base interior partition wall segments (Bar divider walls appended when Femme Bar plugin is ON)
+const BASE_PARTITION_WALLS = [
   // Top-row vertical walls separating Future Gadget Lab | Library Nook | Build Bench
   { x: 13, y: 3, w: 1, h: 7, orient: 'v' },
   { x: 22, y: 3, w: 1, h: 7, orient: 'v' },
@@ -45,47 +72,56 @@ export const PARTITION_WALLS = [
   { x: 29, y: 12, w: 6, h: 1, orient: 'h' },  // Lounge north-right behind Retro Game Arcade bank
 ];
 
+export const PARTITION_WALLS = [];
+
+// Interactive room doors positioned cleanly inside every partition doorway & lobby entrance
+const BASE_DOORS = [
+  { id: 'door-architect', room: 'architect', x: 6,  y: 10, w: 3, h: 1, orient: 'h', style: 'lab',      label: 'FUTURE GADGET LAB', accent: '#ff944d' },
+  { id: 'door-research',  room: 'research',  x: 16, y: 10, w: 3, h: 1, orient: 'h', style: 'wood',     label: 'LIBRARY NOOK',      accent: '#7bd389' },
+  { id: 'door-devops',    room: 'devops',    x: 25, y: 10, w: 3, h: 1, orient: 'h', style: 'tech',     label: 'BUILD BENCH',       accent: '#ff9b5e' },
+  { id: 'door-coding',    room: 'coding',    x: 4,  y: 12, w: 3, h: 1, orient: 'h', style: 'glass',    label: 'INDIE STUDIO',      accent: '#8ee6a8' },
+  { id: 'door-qa',        room: 'qa',        x: 14, y: 12, w: 3, h: 1, orient: 'h', style: 'tech',     label: 'PLAYTEST LAB',      accent: '#f28599' },
+  { id: 'door-lounge-n',  room: 'lounge',    x: 27, y: 12, w: 2, h: 1, orient: 'h', style: 'cafe',     label: 'CAFE & ARCADE',     accent: '#e8b074' },
+  { id: 'door-lounge-w',  room: 'lounge',    x: 22, y: 15, w: 1, h: 3, orient: 'v', style: 'cafe',     label: 'CAFE LOUNGE',       accent: '#e8b074' },
+  { id: 'door-entrance',  room: 'foyer',     x: 20, y: 21, w: 2, h: 1, orient: 'h', style: 'entrance', label: 'MAIN ENTRANCE',     accent: '#5ce1e6' },
+];
+
+const BAR_DOOR = {
+  id: 'door-reflux-bar',
+  room: 'reflux_bar',
+  x: 35,
+  y: 11,
+  w: 1,
+  h: 1,
+  orient: 'v',
+  style: 'bar',
+  label: "FEMME SOULE'S BAR",
+  accent: '#ff6ec7',
+};
+
+export const DOORS = [];
+
+const BASE_DESKS = [
+  { id: 'explore-0', role: 'explore',  room: 'research',  x: 16, y: 6,  chair: { x: 17, y: 8  }, facing: 'up', deskType: 'research_desk' },
+  { id: 'devops-0',  role: 'devops',   room: 'devops',    x: 25, y: 6,  chair: { x: 26, y: 8  }, facing: 'up', deskType: 'ops_console' },
+  { id: 'coder-0',   role: 'coder',    room: 'coding',    x: 2,  y: 14, chair: { x: 3,  y: 16 }, facing: 'up', deskType: 'coding_desk' },
+  { id: 'coder-1',   role: 'coder',    room: 'coding',    x: 7,  y: 14, chair: { x: 8,  y: 16 }, facing: 'up', deskType: 'coding_desk' },
+  { id: 'qa-0',      role: 'reviewer', room: 'qa',        x: 13, y: 14, chair: { x: 14, y: 16 }, facing: 'up', deskType: 'qa_bench' },
+];
+
 export const ZONES = {
   door: { x: 20, y: 20 },
 
-  // Role-specific workstations (every desk belongs to a wing & role)
-  desks: [
-    { id: 'lead-0',    role: 'lead',     room: 'architect', x: 2,  y: 7,  chair: { x: 3,  y: 9  }, facing: 'up', deskType: 'kurisu_desk' },
-    { id: 'daru-0',    role: 'lab_daru', room: 'architect', x: 10, y: 3,  chair: { x: 11, y: 5  }, facing: 'up', deskType: 'daru_desk' },
-    { id: 'explore-0', role: 'explore',  room: 'research',  x: 16, y: 6,  chair: { x: 17, y: 8  }, facing: 'up', deskType: 'research_desk' },
-    { id: 'devops-0',  role: 'devops',   room: 'devops',    x: 25, y: 6,  chair: { x: 26, y: 8  }, facing: 'up', deskType: 'ops_console' },
-    { id: 'coder-0',   role: 'coder',    room: 'coding',    x: 2,  y: 14, chair: { x: 3,  y: 16 }, facing: 'up', deskType: 'coding_desk' },
-    { id: 'coder-1',   role: 'coder',    room: 'coding',    x: 7,  y: 14, chair: { x: 8,  y: 16 }, facing: 'up', deskType: 'coding_desk' },
-    { id: 'qa-0',      role: 'reviewer', room: 'qa',        x: 13, y: 14, chair: { x: 14, y: 16 }, facing: 'up', deskType: 'qa_bench' },
-  ],
+  // Role-specific workstations (Wing 1 desks are swapped dynamically by applyOfficeMapMode)
+  desks: [],
 
-  // Future Gadget Lab (Room #001) interactive spots — Kurisu, Okabe & Daru
-  architectSpots: [
-    { x: 6, y: 6, facing: 'up',   activity: 'phonewave' },  // PhoneWave (Name Subject to Change) workbench
-    { x: 7, y: 6, facing: 'up',   activity: 'phonewave' },  // IBN 5100 / PhoneWave controls
-    { x: 6, y: 3, facing: 'up',   activity: 'whiteboard' }, // Worldline divergence whiteboard
-    { x: 8, y: 3, facing: 'up',   activity: 'whiteboard' }, // SERN / Attractor field diagram
-  ],
-
-  labSofaSpots: [
-    { x: 2, y: 4, facing: 'down', activity: 'sofa' },       // Iconic orange Future Gadget Lab sofa (Kurisu / Okabe)
-    { x: 3, y: 4, facing: 'down', activity: 'sofa' },       // Orange sofa right cushion
-  ],
-
-  okabeSpots: [
-    { x: 7, y: 6, facing: 'up',    activity: 'phonewave',  detail: 'Testing PhoneWave (temp)' },
-    { x: 6, y: 3, facing: 'up',    activity: 'whiteboard', detail: 'Mapping α worldline' },
-    { x: 4, y: 3, facing: 'up',    activity: 'window',     detail: 'El Psy Kongroo...' },
-    { x: 2, y: 4, facing: 'down',  activity: 'sofa',       detail: 'Dr Pepper break' },
-    { x: 2, y: 6, facing: 'up',    activity: 'divergence', detail: 'Checking Divergence Meter' },
-    { x: 10, y: 8, facing: 'right', activity: 'shelf',     detail: 'Inspecting Future Gadgets' },
-  ],
-
-  daruSpots: [
-    { x: 11, y: 5, facing: 'up',    activity: 'hack',      detail: 'Hacking SERN (X68000)' },
-    { x: 8,  y: 6, facing: 'up',    activity: 'phonewave', detail: 'Wiring IBN 5100' },
-    { x: 10, y: 8, facing: 'right', activity: 'shelf',     detail: 'Grabbing spare parts' },
-  ],
+  // Wing 1 & Wing 7 Bar interactive spots (swapped dynamically by applyOfficeMapMode)
+  architectSpots: [],
+  labSofaSpots: [],
+  okabeSpots: [],
+  daruSpots: [],
+  femmeSpots: [],
+  barSpots: [],
 
   researchSpots: [
     { x: 15, y: 5, facing: 'up' },    // Left archive bookshelf
@@ -114,6 +150,7 @@ export const ZONES = {
     { x: 26, y: 15, facing: 'up',    activity: 'coffee' },
     { x: 24, y: 18, facing: 'down',  activity: 'sofa' },
     { x: 26, y: 18, facing: 'down',  activity: 'sofa' },
+    { x: 29, y: 15, facing: 'up',    activity: 'arcade' },   // Playing Pokémon Claude Red!
     { x: 31, y: 15, facing: 'up',    activity: 'arcade' },   // Playing Star Blaster!
     { x: 33, y: 15, facing: 'up',    activity: 'arcade' },   // Playing Neon Snake!
     { x: 32, y: 19, facing: 'up',    activity: 'aquarium' }, // Watching Fish Tank
@@ -123,16 +160,8 @@ export const ZONES = {
   ],
 };
 
-// All furniture placed per wing (solid = blocks pathfinding)
-export const FURNITURE = [
-  // === WING 1: STEINS;GATE FUTURE GADGET LABORATORY — ROOM #001 (x=1..12, y=3..9) ===
-  { type: 'lab_whiteboard',   x: 5,  y: 1, w: 5, h: 2, solid: false, wallMounted: true },
-  { type: 'lab_sofa',         x: 1,  y: 3, w: 3, h: 2, solid: false },
-  { type: 'lab_coffee_table', x: 1,  y: 5, w: 3, h: 1, solid: true },
-  { type: 'lab_crt_fridge',   x: 1,  y: 7, w: 1, h: 2, solid: true },
-  { type: 'phonewave_bench',  x: 6,  y: 4, w: 3, h: 2, solid: true },
-  { type: 'lab_shelf',        x: 11, y: 7, w: 2, h: 2, solid: true },
-
+// Base furniture for Wings 2..6 (Wing 1 furniture is swapped dynamically by applyOfficeMapMode)
+const BASE_FURNITURE = [
   // === WING 2: EXPLORE / RESEARCH LAB (x=14..21, y=3..9) ===
   { type: 'corkboard',        x: 15, y: 1, w: 5, h: 2, solid: false, wallMounted: true },
   { type: 'bookshelf',        x: 14, y: 3, w: 2, h: 2, solid: true },
@@ -159,38 +188,31 @@ export const FURNITURE = [
   // === WING 6: EXPANDED CAFE & RETRO GAME ARCADE LOUNGE (x=23..34, y=12..20) ===
   { type: 'arcade_neon',     x: 30, y: 12, w: 4, h: 1, solid: false, wallMounted: true },
   { type: 'coffee_bar',      x: 23, y: 13, w: 4, h: 2, solid: true },
+  { type: 'arcade',          id: 'arcade-pokemon', gameId: 'pokemon', label: 'POKÉMON RED',  x: 29, y: 13, w: 2, h: 2, solid: true, interactive: true, cabinetStyle: 'pokemon' },
   { type: 'arcade',          id: 'arcade-blaster', gameId: 'blaster', label: 'STAR BLASTER', x: 31, y: 13, w: 2, h: 2, solid: true, interactive: true, cabinetStyle: 'blaster' },
   { type: 'arcade',          id: 'arcade-snake',   gameId: 'snake',   label: 'NEON SNAKE',   x: 33, y: 13, w: 2, h: 2, solid: true, interactive: true, cabinetStyle: 'snake' },
   { type: 'sofa',            x: 24, y: 17, w: 3, h: 2, solid: false },
   { type: 'fish_tank',       x: 31, y: 17, w: 3, h: 2, solid: true, interactive: true },
   { type: 'plant',           x: 23, y: 19, w: 1, h: 2, solid: true },
   { type: 'plant',           x: 34, y: 19, w: 1, h: 2, solid: true },
-
-  // === ROLE WORKSTATION DESKS (3x2 tiles each) ===
-  ...ZONES.desks.map((d) => ({
-    type: d.deskType,
-    deskId: d.id,
-    x: d.x,
-    y: d.y,
-    w: 3,
-    h: 2,
-    solid: true,
-  })),
 ];
 
-export function createCollisionGrid() {
-  const grid = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+// Exported live furniture array (mutated in-place when toggling Steins;Gate plugin)
+export const FURNITURE = [];
 
-  // Perimeter walls: top rows 0..2, bottom row ROWS-1 (except foyer door 20..21), left 0, right COLS-1
-  for (let y = 0; y < ROWS; y++) {
-    for (let x = 0; x < COLS; x++) {
-      if (y < 3 || y === ROWS - 1 || x === 0 || x === COLS - 1) {
+export function createCollisionGrid() {
+  const grid = Array.from({ length: activeRows }, () => Array(activeCols).fill(false));
+
+  // Perimeter walls: top rows 0..2, bottom row activeRows-1 (except foyer door 20..21), left 0, right activeCols-1
+  for (let y = 0; y < activeRows; y++) {
+    for (let x = 0; x < activeCols; x++) {
+      if (y < 3 || y === activeRows - 1 || x === 0 || x === activeCols - 1) {
         grid[y][x] = true;
       }
     }
   }
-  grid[ROWS - 1][20] = false;
-  grid[ROWS - 1][21] = false;
+  grid[activeRows - 1][20] = false;
+  grid[activeRows - 1][21] = false;
 
   // Interior partition walls
   for (const wall of PARTITION_WALLS) {
@@ -198,7 +220,7 @@ export function createCollisionGrid() {
       for (let dx = 0; dx < wall.w; dx++) {
         const gx = wall.x + dx;
         const gy = wall.y + dy;
-        if (gy >= 0 && gy < ROWS && gx >= 0 && gx < COLS) {
+        if (gy >= 0 && gy < activeRows && gx >= 0 && gx < activeCols) {
           grid[gy][gx] = true;
         }
       }
@@ -212,7 +234,7 @@ export function createCollisionGrid() {
       for (let dx = 0; dx < item.w; dx++) {
         const gx = item.x + dx;
         const gy = item.y + dy;
-        if (gy >= 0 && gy < ROWS && gx >= 0 && gx < COLS) {
+        if (gy >= 0 && gy < activeRows && gx >= 0 && gx < activeCols) {
           grid[gy][gx] = true;
         }
       }
@@ -226,30 +248,93 @@ export function createCollisionGrid() {
     ...ZONES.labSofaSpots,
     ...ZONES.okabeSpots,
     ...ZONES.daruSpots,
+    ...ZONES.femmeSpots,
+    ...ZONES.barSpots,
     ...ZONES.researchSpots,
     ...ZONES.devopsSpots,
     ...ZONES.qaSpots,
     ...ZONES.loungeSpots,
   ]) {
-    grid[s.y][s.x] = false;
+    if (s.y >= 0 && s.y < activeRows && s.x >= 0 && s.x < activeCols) {
+      grid[s.y][s.x] = false;
+    }
   }
 
   return grid;
 }
 
-const COLLISION = createCollisionGrid();
+let COLLISION = [];
+
+export function applyOfficeMapMode(steinsGateOn = steinsGatePlugin.isEnabled(), femmeBarOn = femmeBarPlugin.isEnabled()) {
+  const cfg = steinsGateOn ? WING1_STEINS_GATE : WING1_NORMAL_OFFICE;
+
+  activeCols = femmeBarOn ? COLS + BAR_EXTRA_COLS : COLS;
+  activeRows = ROWS;
+
+  // Rebuild ROOMS in-place (Wing 1 + Wings 2..6 + optional Wing 7 Femme Soule's Bar)
+  const nextRooms = BASE_ROOMS.map((r, i) => (i === 0 ? { ...cfg.room } : { ...r }));
+  if (femmeBarOn) nextRooms.push({ ...BAR_WING_CONFIG.room });
+  ROOMS.splice(0, ROOMS.length, ...nextRooms);
+
+  // Rebuild PARTITION_WALLS in-place
+  const nextWalls = BASE_PARTITION_WALLS.map((w) => ({ ...w }));
+  if (femmeBarOn) nextWalls.push(...BAR_WING_CONFIG.partitionWalls.map((w) => ({ ...w })));
+  PARTITION_WALLS.splice(0, PARTITION_WALLS.length, ...nextWalls);
+
+  // Rebuild animated DOORS in-place (Wing 1 adapts to S;G / Normal Office; Bar door toggles with Bar plugin)
+  const nextDoors = BASE_DOORS.map((d) => {
+    if (d.id === 'door-architect') {
+      return {
+        ...d,
+        style: steinsGateOn ? 'lab' : 'wood',
+        label: steinsGateOn ? 'FUTURE GADGET LAB' : 'ARCHITECT SUITE',
+        accent: steinsGateOn ? '#ff944d' : '#ffbd59',
+      };
+    }
+    return { ...d };
+  });
+  if (femmeBarOn) nextDoors.push({ ...BAR_DOOR });
+  DOORS.splice(0, DOORS.length, ...nextDoors);
+
+  // Swap Wing 1 & Wing 7 desks and activity spots in-place
+  ZONES.desks.splice(0, ZONES.desks.length, ...cfg.desks.map((d) => ({ ...d, chair: { ...d.chair } })), ...BASE_DESKS);
+  ZONES.architectSpots.splice(0, ZONES.architectSpots.length, ...cfg.architectSpots.map((s) => ({ ...s })));
+  ZONES.labSofaSpots.splice(0, ZONES.labSofaSpots.length, ...cfg.labSofaSpots.map((s) => ({ ...s })));
+  ZONES.okabeSpots.splice(0, ZONES.okabeSpots.length, ...cfg.okabeSpots.map((s) => ({ ...s })));
+  ZONES.daruSpots.splice(0, ZONES.daruSpots.length, ...cfg.daruSpots.map((s) => ({ ...s })));
+  ZONES.femmeSpots.splice(0, ZONES.femmeSpots.length, ...(femmeBarOn ? BAR_WING_CONFIG.femmeSpots.map((s) => ({ ...s })) : []));
+  ZONES.barSpots.splice(0, ZONES.barSpots.length, ...(femmeBarOn ? BAR_WING_CONFIG.guestBarSpots.map((s) => ({ ...s })) : []));
+
+  // Rebuild live FURNITURE array in-place
+  const deskItems = ZONES.desks.map((d) => ({
+    type: d.deskType,
+    deskId: d.id,
+    x: d.x,
+    y: d.y,
+    w: 3,
+    h: 2,
+    solid: true,
+  }));
+  const barItems = femmeBarOn ? BAR_WING_CONFIG.furniture.map((f) => ({ ...f })) : [];
+  FURNITURE.splice(0, FURNITURE.length, ...cfg.furniture.map((f) => ({ ...f })), ...BASE_FURNITURE, ...barItems, ...deskItems);
+
+  COLLISION = createCollisionGrid();
+}
+
+// Initialize map immediately to match persisted plugin settings
+applyOfficeMapMode(steinsGatePlugin.isEnabled(), femmeBarPlugin.isEnabled());
 
 export function isWalkable(tx, ty) {
-  if (tx < 0 || tx >= COLS || ty < 0 || ty >= ROWS) return false;
+  if (tx < 0 || tx >= activeCols || ty < 0 || ty >= activeRows) return false;
   return !COLLISION[ty][tx];
 }
 
 // Fast A* pathfinding across rooms and through doorways
 export function findPath(sx, sy, gx, gy) {
-  const startX = Math.max(1, Math.min(COLS - 2, Math.round(sx)));
-  const startY = Math.max(3, Math.min(ROWS - 1, Math.round(sy)));
-  let goalX = Math.max(1, Math.min(COLS - 2, Math.round(gx)));
-  let goalY = Math.max(3, Math.min(ROWS - 1, Math.round(gy)));
+  const startX = Math.max(1, Math.min(activeCols - 2, Math.round(sx)));
+  const startY = Math.max(3, Math.min(activeRows - 1, Math.round(sy)));
+  let goalX = Math.max(1, Math.min(activeCols - 2, Math.round(gx)));
+  let goalY = Math.max(3, Math.min(activeRows - 1, Math.round(gy)));
 
   if (!isWalkable(goalX, goalY)) {
     const dirs = [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, 1]];

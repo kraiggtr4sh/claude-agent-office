@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Claude Agent Office — 2D Pixel HQ</title>
+  <title>CLAUDE AGENT OFFICE — 2D Pixel HQ</title>
   <link rel="icon" type="image/svg+xml" id="app-favicon" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,29 +12,35 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Retro Pixel HUD -->
+    <!-- Top Retro Pixel HUD (2-Tier: Identity & Telemetry + Grouped Actions) -->
     <header class="hud-bar">
-      <div class="hud-left">
-        <div class="brand">
-          <img src="/favicon.svg" alt="Provider Logo" class="brand-logo" id="brand-logo" />
-          <span class="brand-dot" id="conn-dot"></span>
-          <span class="brand-title" id="brand-title">CLAUDE OFFICE</span>
-          <span class="mode-badge" id="mode-badge">LIVE</span>
+      <div class="hud-row hud-row-primary">
+        <div class="hud-brand-cluster">
+          <div class="brand">
+            <img src="/favicon.svg" alt="Provider Logo" class="brand-logo" id="brand-logo" />
+            <span class="brand-dot" id="conn-dot"></span>
+            <span class="brand-status">
+              <span class="hud-bracket">[</span>
+              <span class="brand-title" id="brand-title">CLAUDE AGENT OFFICE</span>
+              <span class="hud-pipe">|</span>
+              <span class="mode-badge" id="mode-badge">LIVE</span>
+              <span class="hud-bracket">]</span>
+            </span>
+          </div>
+
+          <!-- Provider Mode Switcher right next to [Name] AGENT OFFICE -->
+          <div class="provider-switch" role="group" aria-label="CLI Provider Mode">
+            <button class="prov-btn active" id="prov-claude" data-provider="claude" title="Claude Code CLI Mode">
+              <img src="/favicon.svg" alt="" class="prov-icon" /><span class="prov-lbl">CLAUDE</span>
+            </button>
+            <button class="prov-btn" id="prov-agy" data-provider="agy" title="Antigravity (agy) CLI Mode">
+              <img src="/favicon-agy.svg" alt="" class="prov-icon" /><span class="prov-lbl">AGY</span>
+            </button>
+            <button class="prov-btn" id="prov-opencode" data-provider="opencode" title="OpenCode CLI Mode">
+              <img src="/favicon-opencode.svg" alt="" class="prov-icon" /><span class="prov-lbl">OPENCODE</span>
+            </button>
+          </div>
         </div>
-
-        <span class="hud-sep" aria-hidden="true"></span>
-
-        <!-- Provider Mode Switcher: CLAUDE CODE CLI | AGY CLI -->
-        <div class="provider-switch" role="group" aria-label="CLI Provider Mode">
-          <button class="prov-btn active" id="prov-claude" data-provider="claude" title="Claude Code CLI Mode">
-            <img src="/favicon.svg" alt="" class="prov-icon" />CLAUDE
-          </button>
-          <button class="prov-btn" id="prov-agy" data-provider="agy" title="Antigravity (agy) CLI Mode">
-            <img src="/favicon-agy.svg" alt="" class="prov-icon" />AGY
-          </button>
-        </div>
-
-        <span class="hud-sep" aria-hidden="true"></span>
 
         <div class="stat-chips" id="office-stats">
           <div class="chip" title="Agents currently in office">
@@ -52,53 +58,90 @@
           <div class="chip" id="chip-tokens" title="24h realtime model token usage">
             <span class="chip-label">TOKENS</span>
             <span class="chip-val accent-cyan" id="stat-tokens">0</span>
+            <span class="chip-rate" id="stat-token-rate">(0/m)</span>
           </div>
+        </div>
+
+        <div class="hud-system-controls" role="group" aria-label="Workspace Controls">
+          <button class="px-btn btn-plugin-sg active" id="btn-plugin-sg" title="Steins;Gate Plugin — Toggle between Future Gadget Lab and Normal Office">
+            <span class="plugin-dot"></span><span id="plugin-sg-lbl">S;G: ON</span>
+          </button>
+          <button class="px-btn btn-plugin-bar active" id="btn-plugin-bar" title="Drunken Goddess Reflux Plugin — Toggle Femme Soule's Bar room">
+            <span class="plugin-dot"></span><span id="plugin-bar-lbl">BAR: ON</span>
+          </button>
+          <button class="px-btn" id="btn-sound" title="Toggle 8-bit chiptune sound FX">
+            <img src="/assets/icons/sound-off.svg" alt="" class="px-icon" />SFX
+          </button>
+          <button class="px-btn" id="btn-theme" title="Cycle Lighting: Night / Sunset / Day">
+            <img src="/assets/icons/moon.svg" alt="" class="px-icon" />NIGHT
+          </button>
+          <button class="px-btn" id="btn-terminal" title="Toggle Built-in Studio Terminal (Ctrl+`)">
+            <img src="/assets/icons/terminal.svg" alt="" class="px-icon" />TERM
+          </button>
+          <button class="px-btn active" id="btn-panel" title="Toggle Sidebar">
+            <img src="/assets/icons/panel.svg" alt="" class="px-icon" />PANEL
+          </button>
         </div>
       </div>
 
-      <div class="hud-controls">
-        <button class="px-btn btn-nixie" id="btn-worldline" title="Divergence Meter — Shift Worldline: Steins;Gate (1.048596) ⇄ Steins;Gate 0 Beta (1.130205)">
-          <span class="nixie-dot"></span><span id="worldline-val">1.048596</span>
-        </button>
-        <button class="px-btn" id="btn-theme" title="Cycle Lighting: Night / Sunset / Day">
-          <img src="/assets/icons/moon.svg" alt="" class="px-icon" />NIGHT
-        </button>
-        <button class="px-btn" id="btn-sound" title="Toggle 8-bit chiptune sound FX">
-          <img src="/assets/icons/sound-off.svg" alt="" class="px-icon" />SFX
-        </button>
-        <button class="px-btn btn-accent" id="btn-demo" title="Toggle Demo Multi-Agent Team">
-          <img src="/assets/icons/play.svg" alt="" class="px-icon" />DEMO TEAM
-        </button>
-        <button class="px-btn" id="btn-spawn" title="Spawn an extra pixel subagent">
-          + AGENT
-        </button>
-        <button class="px-btn" id="btn-huddle" title="Call teammates into a quick Design Loft huddle">
-          HUDDLE
-        </button>
-        <button class="px-btn btn-accent" id="btn-back-office" hidden title="Return to Office (Esc)">
-          <img src="/assets/icons/back.svg" alt="" class="px-icon" />OFFICE
-        </button>
-        <button class="px-btn btn-aqua" id="btn-feed" hidden title="Drop fish food across the aquarium">
-          <img src="/assets/icons/food.svg" alt="" class="px-icon" />FEED ALL
-        </button>
-        <button class="px-btn" id="btn-golden-treat" hidden title="Drop golden feast pellets (+20 XP, +25 Happy, costs 10 coins)">
-          <img src="/assets/icons/coin.svg" alt="" class="px-icon" />TREAT 10
-        </button>
-        <button class="px-btn" id="btn-clean-tank" hidden title="Scrub algae & sparkle-clean the tank">
-          <img src="/assets/icons/bubble.svg" alt="" class="px-icon" />CLEAN
-        </button>
-        <button class="px-btn" id="btn-collect-coins" hidden title="Collect all floating Shell Coins & Pearls">
-          COLLECT
-        </button>
-        <button class="px-btn btn-arcade" id="btn-arcade-reset" hidden title="Restart current arcade cartridge">
-          RESET CART
-        </button>
-        <button class="px-btn" id="btn-terminal" title="Toggle Built-in Studio Terminal (Ctrl+`)">
-          <img src="/assets/icons/terminal.svg" alt="" class="px-icon" />TERM
-        </button>
-        <button class="px-btn active" id="btn-panel" title="Toggle Sidebar">
-          <img src="/assets/icons/panel.svg" alt="" class="px-icon" />PANEL
-        </button>
+      <div class="hud-row hud-row-actions">
+        <div class="hud-group hud-sg-group" id="hud-group-worldline">
+          <span class="hud-group-lbl">WORLDLINE</span>
+          <button class="px-btn btn-nixie" id="btn-worldline" title="Divergence Meter — Shift Worldline: Steins;Gate (1.048596) ⇄ Steins;Gate 0 Beta (1.130205)">
+            <span class="nixie-dot"></span><span id="worldline-val">1.048596</span><span class="nixie-pct">%</span>
+          </button>
+        </div>
+
+        <div class="hud-sep hud-office-sep hud-sg-sep" id="hud-sep-worldline"></div>
+
+        <div class="hud-group hud-office-group" id="hud-group-team">
+          <span class="hud-group-lbl">TEAM</span>
+          <button class="px-btn" id="btn-spawn" title="Spawn an extra pixel subagent">
+            + AGENT
+          </button>
+          <button class="px-btn" id="btn-huddle" title="Call teammates into a quick Design Loft huddle">
+            HUDDLE
+          </button>
+          <button class="px-btn btn-accent" id="btn-demo" title="Toggle Demo Multi-Agent Team">
+            <img src="/assets/icons/play.svg" alt="" class="px-icon" />DEMO TEAM
+          </button>
+        </div>
+
+        <div class="hud-sep hud-office-sep hud-sg-sep" id="hud-sep-lab"></div>
+
+        <div class="hud-group hud-office-group hud-sg-group" id="hud-group-lab">
+          <span class="hud-group-lbl">LAB EVENTS</span>
+          <button class="px-btn btn-visitor" id="btn-visit" title="Special Event — Invite Mayushii or another Steins;Gate Lab Member to visit the Future Gadget Lab!">
+            LAB VISIT
+          </button>
+          <button class="px-btn btn-kyouma" id="btn-kyouma" title="Play Okabe's animated 'Waga na wa Hououin Kyouma!!' 2D pixel cutscene!">
+            KY0UMA
+          </button>
+          <button class="px-btn btn-kurisu" id="btn-kurisu" title="Play Makise Kurisu's animated 'W-Waga na wa... Hououin Kyouma!!' Steins;Gate movie cutscene (real CV: Asami Imai)!">
+            KURISU
+          </button>
+        </div>
+
+        <div class="hud-group hud-context-group">
+          <button class="px-btn btn-accent" id="btn-back-office" hidden title="Return to Office (Esc)">
+            <img src="/assets/icons/back.svg" alt="" class="px-icon" />OFFICE
+          </button>
+          <button class="px-btn btn-aqua" id="btn-feed" hidden title="Drop fish food across the aquarium">
+            <img src="/assets/icons/food.svg" alt="" class="px-icon" />FEED ALL
+          </button>
+          <button class="px-btn" id="btn-golden-treat" hidden title="Drop golden feast pellets (+20 XP, +25 Happy, costs 10 coins)">
+            <img src="/assets/icons/coin.svg" alt="" class="px-icon" />TREAT 10
+          </button>
+          <button class="px-btn" id="btn-clean-tank" hidden title="Scrub algae & sparkle-clean the tank">
+            <img src="/assets/icons/bubble.svg" alt="" class="px-icon" />CLEAN
+          </button>
+          <button class="px-btn" id="btn-collect-coins" hidden title="Collect all floating Shell Coins & Pearls">
+            COLLECT
+          </button>
+          <button class="px-btn btn-arcade" id="btn-arcade-reset" hidden title="Restart current arcade cartridge">
+            RESET CART
+          </button>
+        </div>
       </div>
     </header>
 
@@ -106,6 +149,17 @@
     <main class="workspace">
       <div class="stage-col">
         <section class="stage-wrap" id="stage-wrap">
+          <!-- Floating Per-Room Camera Zoom Bar (Office view only) -->
+          <div class="room-zoom-bar" id="room-zoom-bar" role="toolbar" aria-label="Room Camera Zoom">
+            <div class="room-zoom-rooms" id="room-zoom-rooms"></div>
+            <div class="room-zoom-sep"></div>
+            <div class="room-zoom-step">
+              <button type="button" class="rz-btn rz-step" id="btn-zoom-out" title="Zoom Out (-)">-</button>
+              <button type="button" class="rz-btn rz-pct" id="btn-zoom-reset" title="Reset Zoom (Esc / 0)">100%</button>
+              <button type="button" class="rz-btn rz-step" id="btn-zoom-in" title="Zoom In (+)">+</button>
+            </div>
+          </div>
+
           <canvas id="office-canvas"></canvas>
 
           <!-- Interactive Retro Game Arcade CRT Cabinet Stage -->
@@ -114,13 +168,16 @@
               <div class="arcade-marquee">
                 <div class="arcade-marquee-left">
                   <span class="arcade-led"></span>
-                  <span class="arcade-title" id="arcade-marquee-title">STAR BLASTER 1984</span>
+                  <span class="arcade-title" id="arcade-marquee-title">POKÉMON CLAUDE RED</span>
                 </div>
-                <span class="arcade-badge" id="arcade-marquee-badge">8-BIT SHOOTER</span>
+                <span class="arcade-badge" id="arcade-marquee-badge">FULL RPG · 151</span>
               </div>
               <div class="arcade-screen-bezel">
                 <div class="arcade-screen" id="arcade-screen">
-                  <canvas id="arcade-canvas"></canvas>
+                  <div class="arcade-iframe-wrap" id="arcade-iframe-wrap">
+                    <iframe id="arcade-iframe" title="Pokémon Claude Red" allow="autoplay; gamepad"></iframe>
+                  </div>
+                  <canvas id="arcade-canvas" hidden></canvas>
                   <div class="arcade-scanlines" id="arcade-scanlines"></div>
                 </div>
               </div>
@@ -157,8 +214,9 @@
           </div>
           <div class="zone-legend" id="arcade-legend" hidden>
             <span><i class="dot dot-code"></i>WASD / Arrows Move</span>
-            <span><i class="dot dot-perm"></i>Space / Z = Fire / Start</span>
-            <span><img src="/assets/icons/esc.svg" alt="" class="px-icon" />Esc or OFFICE to exit</span>
+            <span><i class="dot dot-perm"></i>Z / Space = A · X = B</span>
+            <span><i class="dot dot-term"></i>Enter = START / Save</span>
+            <span><img src="/assets/icons/esc.svg" alt="" class="px-icon" />Shift+Esc or OFFICE to exit</span>
           </div>
         </section>
 
@@ -196,8 +254,23 @@
 
       <!-- Sidebar: switches cleanly between Office panel and Aquarium panel -->
       <aside class="side-panel" id="side-panel">
-        <!-- OFFICE SIDEBAR CONTENT -->
+        <!-- OFFICE SIDEBAR CONTENT (4-Tab Layout: Usage, In Office, Chat, Log) -->
         <div class="sidebar-group" id="office-sidebar">
+          <div class="office-side-tabs" role="tablist" aria-label="Office sidebar tabs">
+            <button type="button" class="office-side-tab active" id="tab-office-usage" data-office-tab="usage" role="tab" aria-selected="true" aria-controls="usage-section">
+              USAGE
+            </button>
+            <button type="button" class="office-side-tab" id="tab-office-roster" data-office-tab="office" role="tab" aria-selected="false" aria-controls="roster-section">
+              IN OFFICE<span class="tab-count" id="roster-count">0</span>
+            </button>
+            <button type="button" class="office-side-tab" id="tab-group-chat" data-office-tab="chat" role="tab" aria-selected="false" aria-controls="gchat-section">
+              CHAT<span class="tab-unread" id="chat-unread" hidden>0</span>
+            </button>
+            <button type="button" class="office-side-tab" id="tab-activity-log" data-office-tab="log" role="tab" aria-selected="false" aria-controls="log-section">
+              LOG
+            </button>
+          </div>
+
           <div class="panel-section inspector" id="inspector" hidden>
             <div class="panel-header">
               <span>AGENT INSPECTOR</span>
@@ -206,18 +279,16 @@
             <div class="inspector-body" id="inspector-body"></div>
           </div>
 
-          <div class="panel-section roster-section">
-            <div class="panel-header">
-              <span>IN OFFICE</span>
-              <span class="panel-count" id="roster-count">0</span>
-            </div>
-            <div class="roster-list" id="roster-list"></div>
-          </div>
-
-          <div class="panel-section usage-section" id="usage-section">
+          <!-- TAB 1: MODEL USAGE -->
+          <div class="panel-section office-tab-pane usage-section" id="usage-section" data-office-pane="usage" role="tabpanel">
             <div class="panel-header">
               <span>MODEL USAGE</span>
-              <button type="button" class="usage-scope-btn" id="btn-usage-scope" title="Toggle All Models vs Active Provider">ALL 24H</button>
+              <div class="usage-prov-tabs" role="tablist" aria-label="Usage provider scope">
+                <button type="button" class="usage-prov-tab active" data-usage-scope="all" title="All providers">ALL</button>
+                <button type="button" class="usage-prov-tab usage-tab-claude" data-usage-scope="claude" title="Claude models only">CLAUDE</button>
+                <button type="button" class="usage-prov-tab usage-tab-gemini" data-usage-scope="agy" title="Gemini models only">GEMINI</button>
+                <button type="button" class="usage-prov-tab usage-tab-opencode" data-usage-scope="opencode" title="OpenCode models only">OPENCODE</button>
+              </div>
             </div>
             <div class="usage-summary" id="usage-summary">
               <div class="usage-sum-item"><span class="usage-sum-lbl">TOT</span><span class="usage-sum-val" id="usage-tot">0</span></div>
@@ -228,20 +299,21 @@
             <div class="usage-list" id="usage-list"></div>
           </div>
 
-          <div class="panel-section feed-section">
-            <div class="panel-header panel-header-tabs">
-              <div class="side-tabs" role="tablist">
-                <button type="button" class="side-tab active" id="tab-group-chat" role="tab" aria-selected="true">
-                  GROUP CHAT<span class="tab-unread" id="chat-unread" hidden>0</span>
-                </button>
-                <button type="button" class="side-tab" id="tab-activity-log" role="tab" aria-selected="false">
-                  ACTIVITY
-                </button>
-              </div>
+          <!-- TAB 2: IN OFFICE -->
+          <div class="panel-section office-tab-pane roster-section" id="roster-section" data-office-pane="office" role="tabpanel" hidden>
+            <div class="panel-header">
+              <span>IN OFFICE</span>
+              <span class="panel-hint">AGENTS</span>
+            </div>
+            <div class="roster-list" id="roster-list"></div>
+          </div>
+
+          <!-- TAB 3: GROUP CHAT -->
+          <div class="panel-section office-tab-pane gchat-section" id="gchat-section" data-office-pane="chat" role="tabpanel" hidden>
+            <div class="panel-header">
+              <span>GROUP CHAT</span>
               <span class="panel-hint" id="chat-channel-label">#agy-studio</span>
             </div>
-
-            <!-- Agent Group Chat Pane -->
             <div class="gchat-pane" id="gchat-pane">
               <div class="gchat-list" id="gchat-list" role="log" aria-live="polite"></div>
               <div class="gchat-typing" id="gchat-typing" hidden></div>
@@ -252,13 +324,20 @@
                 <button type="button" class="gchat-chip" data-chat-prompt="nice work team, ship it!">SHIP IT!</button>
               </div>
               <form class="gchat-form" id="gchat-form" autocomplete="off">
+                <span class="gchat-prompt">&gt;</span>
                 <input type="text" class="gchat-input" id="gchat-input" maxlength="160" placeholder="Message team (@name, huddle, status)..." spellcheck="false" />
                 <button type="submit" class="gchat-send">SEND</button>
               </form>
             </div>
+          </div>
 
-            <!-- Live Activity Feed Pane -->
-            <div class="feed-list" id="feed-list" hidden></div>
+          <!-- TAB 4: ACTIVITY LOG -->
+          <div class="panel-section office-tab-pane log-section" id="log-section" data-office-pane="log" role="tabpanel" hidden>
+            <div class="panel-header">
+              <span>ACTIVITY LOG</span>
+              <span class="panel-hint">LIVE</span>
+            </div>
+            <div class="feed-list" id="feed-list"></div>
           </div>
         </div>
 
@@ -344,7 +423,7 @@
           <div class="panel-section">
             <div class="panel-header">
               <span>ARCADE CABINETS</span>
-              <span class="panel-hint">2 GAMES</span>
+              <span class="panel-hint">3 GAMES</span>
             </div>
             <div class="arcade-game-list" id="arcade-game-list"></div>
           </div>
@@ -361,20 +440,30 @@
                 <button type="button" class="mini-toggle" id="btn-arcade-reset-side">Reset Game</button>
                 <button type="button" class="mini-toggle" id="btn-arcade-focus">Focus Screen</button>
               </div>
-              <div class="aqua-tip">High scores save automatically in your browser.</div>
+              <div class="aqua-tip">Pokémon Claude Red saves locally in your browser (press Enter → SAVE).</div>
             </div>
           </div>
 
           <div class="panel-section arcade-controls-section">
             <div class="panel-header">
               <span>CONTROLS</span>
-              <span class="panel-hint" id="arcade-ctrl-game">STAR BLASTER</span>
+              <span class="panel-hint" id="arcade-ctrl-game">POKÉMON RED</span>
             </div>
             <div class="arcade-controls-list" id="arcade-controls-list"></div>
           </div>
+
+          <div class="panel-section arcade-credit-section">
+            <div class="arcade-credit">
+              <div class="arcade-credit-title">POKÉMON CLAUDE RED</div>
+              <div class="arcade-credit-sub">By kraiggtr4sh · Zero-asset raw-pixel Kanto remake</div>
+              <a class="arcade-credit-link" href="https://github.com/kraiggtr4sh/pokemon-claude-red" target="_blank" rel="noopener">github.com/kraiggtr4sh/pokemon-claude-red</a>
+            </div>
+          </div>
         </div>
+
       </aside>
     </main>
+
   </div>
 
   <script type="module" src="/app.js"></script>

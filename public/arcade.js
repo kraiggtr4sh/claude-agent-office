@@ -1,7 +1,26 @@
 // Retro Game Arcade Engine for Cafe & Arcade Lounge
-// Built-in 8-bit CRT classics (Star Blaster & Neon Snake)
+// Supports Pokémon Claude Red (full embedded Kanto RPG) + built-in 8-bit CRT classics (Star Blaster & Neon Snake)
 
 export const ARCADE_GAMES = [
+  {
+    id: 'pokemon',
+    title: 'POKÉMON CLAUDE RED',
+    shortTitle: 'POKÉMON RED',
+    badge: 'FULL RPG · 151',
+    accent: '#ff6b6b',
+    type: 'iframe',
+    src: '/games/pokemon-claude-red/index.html',
+    desc: 'Full Kanto Pokémon Red in raw pixels — FireRed + Gen 5 sprites, 224 maps & classic music.',
+    controls: [
+      { key: 'WASD / ↑↓←→', action: 'Walk & navigate' },
+      { key: 'Z / Space / Click', action: 'A — Talk / Confirm' },
+      { key: 'X / Esc / R-Click', action: 'B — Cancel / Hold Run' },
+      { key: 'Enter', action: 'START Menu (SAVE here!)' },
+      { key: 'Shift / C', action: 'SELECT' },
+      { key: 'Shift + Esc', action: 'Return to Office' },
+    ],
+    sourceUrl: 'https://github.com/kraiggtr4sh/pokemon-claude-red',
+  },
   {
     id: 'blaster',
     title: 'STAR BLASTER 1984',
@@ -91,6 +110,8 @@ class ArcadeSynth {
 export class RetroArcade {
   constructor(opts = {}) {
     this.stageEl = opts.stageEl;
+    this.iframeWrapEl = opts.iframeWrapEl;
+    this.iframeEl = opts.iframeEl;
     this.canvasEl = opts.canvasEl;
     this.marqueeTitleEl = opts.marqueeTitleEl;
     this.marqueeBadgeEl = opts.marqueeBadgeEl;
@@ -100,7 +121,8 @@ export class RetroArcade {
     this.onRewardCoins = opts.onRewardCoins || (() => {});
 
     this.active = false;
-    this.currentGameId = 'blaster';
+    this.currentGameId = 'pokemon';
+    this.pokemonLoaded = false;
     this.synth = new ArcadeSynth();
 
     this.scores = { blaster: 0, snake: 0 };
@@ -201,6 +223,15 @@ export class RetroArcade {
         }
       });
     }
+
+    if (this.iframeEl) {
+      this.iframeEl.addEventListener('load', () => {
+        this.syncIframeAudio();
+        if (this.active && this.currentGameId === 'pokemon') {
+          this.postToIframe({ type: 'arcade:focus' });
+        }
+      });
+    }
   }
 
   getCurrentGame() {
@@ -213,6 +244,19 @@ export class RetroArcade {
 
   savePrefs() {
     try { localStorage.setItem(PREF_STORAGE_KEY, JSON.stringify(this.prefs)); } catch {}
+  }
+
+  postToIframe(msg) {
+    if (!this.iframeEl || !this.pokemonLoaded) return;
+    try {
+      this.iframeEl.contentWindow?.postMessage(msg, window.location.origin);
+    } catch {}
+  }
+
+  syncIframeAudio() {
+    const pokemonActive = this.active && this.currentGameId === 'pokemon';
+    this.postToIframe({ type: 'arcade:mute', muted: this.prefs.muted });
+    this.postToIframe({ type: 'arcade:suspend', suspended: !pokemonActive });
   }
 
   applyScanlines() {
@@ -232,6 +276,7 @@ export class RetroArcade {
     this.prefs.muted = !this.prefs.muted;
     this.synth.muted = this.prefs.muted;
     this.savePrefs();
+    this.syncIframeAudio();
     this.onStateChange(this.getSnapshot());
   }
 
@@ -256,7 +301,7 @@ export class RetroArcade {
   open(gameId = null) {
     this.active = true;
     if (this.stageEl) this.stageEl.hidden = false;
-    this.selectGame(gameId || this.currentGameId || 'blaster');
+    this.selectGame(gameId || this.currentGameId || 'pokemon');
     this.resize();
   }
 
@@ -264,6 +309,7 @@ export class RetroArcade {
     this.active = false;
     this.keys.clear();
     if (this.stageEl) this.stageEl.hidden = true;
+    this.syncIframeAudio();
     this.onStateChange(this.getSnapshot());
   }
 
@@ -278,15 +324,38 @@ export class RetroArcade {
       this.marqueeBadgeEl.style.borderColor = game.accent;
     }
 
-    if (this.canvasEl) this.canvasEl.hidden = false;
-    this.resize();
-    this.synth.coin();
+    const isIframe = game.type === 'iframe';
+    if (this.iframeWrapEl) this.iframeWrapEl.hidden = !isIframe;
+    if (this.canvasEl) this.canvasEl.hidden = isIframe;
+
+    if (isIframe) {
+      if (!this.pokemonLoaded && this.iframeEl) {
+        this.pokemonLoaded = true;
+        this.iframeEl.src = game.src;
+      }
+      this.syncIframeAudio();
+      setTimeout(() => {
+        if (this.active && this.currentGameId === 'pokemon') {
+          this.iframeEl?.focus();
+          this.postToIframe({ type: 'arcade:focus' });
+        }
+      }, 60);
+    } else {
+      this.syncIframeAudio();
+      this.resize();
+      this.synth.coin();
+    }
 
     this.onStateChange(this.getSnapshot());
   }
 
   resetCurrentGame() {
-    if (this.currentGameId === 'blaster') {
+    if (this.currentGameId === 'pokemon') {
+      if (this.iframeEl) {
+        this.pokemonLoaded = true;
+        this.iframeEl.src = ARCADE_GAMES[0].src + '?r=' + Date.now();
+      }
+    } else if (this.currentGameId === 'blaster') {
       this.resetBlaster();
       this.startBlaster();
     } else if (this.currentGameId === 'snake') {

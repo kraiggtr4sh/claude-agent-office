@@ -6,6 +6,7 @@ mod agy_adapter;
 mod aquarium;
 mod cli_runner;
 mod hooks;
+mod opencode_adapter;
 mod server;
 mod setup;
 mod state;
@@ -30,10 +31,11 @@ Commands:
   serve                         Start the Virtual Office HTTP + SSE server (default)
   emit [EventName]              Emit a Claude Code hook event from stdin
   agy-emit [EventName]          Emit an Antigravity (agy) hook event from stdin (outputs {{}})
+  opencode-emit [EventName]     Emit an OpenCode plugin event from stdin (outputs {{}})
   auto-launch [--agy] [--no-session-event]
                                 Start server detached, open app window if needed, emit SessionStart
   launch-agy-app [args...]      Launch Agent Virtual Office + Antigravity desktop app
-  setup [options]               Install or uninstall Claude Code & Antigravity hooks
+  setup [options]               Install or uninstall Claude Code, Antigravity & OpenCode hooks
   --help, -h                    Show this help message"
     );
 }
@@ -49,6 +51,10 @@ fn main() -> ExitCode {
         }
         "agy-emit" => {
             hooks::run_agy_emit(args.get(1).map(|s| s.as_str()));
+            ExitCode::SUCCESS
+        }
+        "opencode-emit" => {
+            hooks::run_opencode_emit(args.get(1).map(|s| s.as_str()));
             ExitCode::SUCCESS
         }
         "auto-launch" => {
